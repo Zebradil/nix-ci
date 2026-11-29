@@ -1,5 +1,16 @@
 # Changelog
 
+## [4.0.0](https://github.com/Zebradil/nix-ci/compare/v3.2.1...v4.0.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* make the reusable workflows cover every consumer ([#41](https://github.com/Zebradil/nix-ci/issues/41))
+
+### Features
+
+* make the reusable workflows cover every consumer ([#41](https://github.com/Zebradil/nix-ci/issues/41)) ([b99165f](https://github.com/Zebradil/nix-ci/commit/b99165f01ce97b9ee6c1dc33f18cc4fa943ba84d))
+
 ## [3.2.1](https://github.com/Zebradil/nix-ci/compare/v3.2.0...v3.2.1) (2026-11-26)
 
 
