@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.3.0](https://github.com/Zebradil/nix-ci/compare/v4.2.0...v4.3.0) (2026-11-29)
+
+
+### Features
+
+* **update-lock-pr:** use nix store diff-closures on every runner ([40c020b](https://github.com/Zebradil/nix-ci/commit/40c020be2f8ec60b648a7995b4622e8edaf7adf7))
+
 ## [4.2.0](https://github.com/Zebradil/nix-ci/compare/v4.1.0...v4.2.0) (2026-11-29)
 
 
