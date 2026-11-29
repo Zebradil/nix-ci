@@ -1,5 +1,17 @@
 # Changelog
 
+## [4.2.0](https://github.com/Zebradil/nix-ci/compare/v4.1.0...v4.2.0) (2026-11-29)
+
+
+### Features
+
+* **update-pr:** push post-update builds to a kasha box ([4a4f36f](https://github.com/Zebradil/nix-ci/commit/4a4f36f5b3bf6d8c5a228aeb42d623a902230e2f))
+
+
+### Fixes
+
+* **update-lock-pr:** diff closures in a remote build store ([7089bf1](https://github.com/Zebradil/nix-ci/commit/7089bf15e488915f0b264e30102300b050bd5718))
+
 ## [4.1.0](https://github.com/Zebradil/nix-ci/compare/v4.0.1...v4.1.0) (2026-11-29)
 
 
