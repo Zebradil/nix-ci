@@ -127,8 +127,8 @@ on:
         default: ''
       box-url:
         description: >
-          `https://` URL of a kasha box that `self-hosted-runner-mapping` legs publish to, with
-          `box-token`. Not a secret; source it from `vars`.
+          `https://` URL of a kasha box that `self-hosted-runner-mapping` legs substitute from and
+          publish to, with `box-token`. Not a secret; source it from `vars`.
         type: string
         required: false
         default: ''
@@ -309,8 +309,9 @@ jobs:
               if [[ -n "$BOX_URL" ]]; then box=true; fi
             fi
           fi
+          # Pull request legs read from the box too: only pushing needs the token.
           substituters=$CACHE_URL
-          if [[ "$box" == true ]]; then substituters="$substituters $BOX_URL"; fi
+          if [[ "$self_hosted" == true && -n "$BOX_URL" ]]; then substituters="$substituters $BOX_URL"; fi
           {
             echo "url=$url"
             echo "box=$box"
@@ -330,7 +331,7 @@ jobs:
 
       - uses: zebradil/nix-ci/.github/actions/setup-nix@v4.4.0 # x-release-please-version
         with:
-          extra-substituters: ${{ inputs.cache-url }}
+          extra-substituters: ${{ steps.cache.outputs.substituters }}
           extra-trusted-public-keys: ${{ inputs.cache-public-key }}
           signing-key: ${{ steps.cache.outputs.url != '' && secrets.cache-signing-key || '' }}
 

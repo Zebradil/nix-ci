@@ -78,10 +78,10 @@ on:
         default: ''
       box-url:
         description: >
-          `https://` URL of a kasha box the post-update builds are pushed to instead of
-          `cache-s3-url`, when `box-token` is set too. The box mirrors them up to its remote on
-          its own schedule, so a runner on the box's network pushes over the LAN rather than the
-          internet. Not a secret; source it from `vars`.
+          `https://` URL of a kasha box the job substitutes from, and the post-update builds are
+          pushed to instead of `cache-s3-url` when `box-token` is set too. The box mirrors them up
+          to its remote on its own schedule, so a runner on the box's network downloads and pushes
+          over the LAN rather than the internet. Not a secret; source it from `vars`.
         type: string
         required: false
         default: ''
@@ -165,7 +165,7 @@ jobs:
       - name: Setup Nix
         uses: zebradil/nix-ci/.github/actions/setup-nix@v4.4.0 # x-release-please-version
         with:
-          extra-substituters: ${{ inputs.cache-url }}
+          extra-substituters: ${{ inputs.cache-url }} ${{ inputs.box-url }}
           extra-trusted-public-keys: ${{ inputs.cache-public-key }}
           signing-key: ${{ secrets.cache-signing-key }}
 

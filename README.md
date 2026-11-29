@@ -74,8 +74,9 @@ already adds.
 request, which keeps the hosted runner from `runner-mapping`. A self-hosted leg publishes only from
 runs that are not pull requests, to `box-url` with `box-token` (or to `cache-s3-url` when no box is
 set); its pull-request builds stay warm in the runner's store, and the box token never reaches a
-pull request job. Routing forks away is not a security boundary, since a fork can edit the caller;
-require approval for outside contributors' workflow runs.
+pull request job. Every self-hosted leg, pull requests included, also substitutes from the box, so
+the runner downloads over the LAN. Routing forks away is not a security boundary, since a fork can
+edit the caller; require approval for outside contributors' workflow runs.
 
 ```yaml
     with:
@@ -95,8 +96,8 @@ require approval for outside contributors' workflow runs.
 sets `NIX_CI_STORE` builds in that store (see [Remote store](#remote-store)).
 
 `update-pr.yaml` runs only on schedule or dispatch, so it needs no fork fallback: set `runs-on` to
-the self-hosted label directly, and pass the same `box-url` and `box-token` to push its post-update
-builds to the box rather than to `cache-s3-url`.
+the self-hosted label directly, and pass the same `box-url` and `box-token` to substitute from the
+box and push its post-update builds to it rather than to `cache-s3-url`.
 
 ### A devShell-only flake
 
