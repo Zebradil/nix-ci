@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.1.0](https://github.com/Zebradil/nix-ci/compare/v4.0.1...v4.1.0) (2026-11-29)
+
+
+### Features
+
+* run the flake update and check jobs on self-hosted runners ([#45](https://github.com/Zebradil/nix-ci/issues/45)) ([3b64800](https://github.com/Zebradil/nix-ci/commit/3b6480059310d56b3cf198416002548fed8abf1f))
+
 ## [4.0.1](https://github.com/Zebradil/nix-ci/compare/v4.0.0...v4.0.1) (2026-11-29)
 
 
