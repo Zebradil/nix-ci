@@ -182,6 +182,10 @@ runs:
       if: ${{ steps.check.outputs.has_changes == 'true' && inputs.diff-targets != '' }}
       shell: bash
       run: |
+        # A runner that declares NIX_CI_STORE builds there, evaluating locally, as `build` does.
+        store=()
+        if [[ -n "${NIX_CI_STORE:-}" ]]; then store=(--store "$NIX_CI_STORE" --eval-store auto); fi
+
         # Save the updated flake.lock and restore the old one so nix build evaluates the old inputs.
         cp flake.lock "$RUNNER_TEMP/new-flake.lock"
         git checkout -- flake.lock
@@ -195,8 +199,8 @@ runs:
           echo "::group::Building pre-update: $target"
           # --keep-going and tolerate failure so one broken target does not
           # abort the loop; other targets still get built and diffed.
-          if nix build --keep-going ".#${target}" --no-link; then
-            path=$(nix path-info ".#${target}")
+          if nix build "${store[@]}" --keep-going ".#${target}" --no-link; then
+            path=$(nix path-info "${store[@]}" ".#${target}")
             printf '%s=%s\n' "$target" "$path" >> "$RUNNER_TEMP/pre-update-paths.txt"
             echo "Pre-update store path: $path"
           else
@@ -213,6 +217,14 @@ runs:
       if: ${{ steps.check.outputs.has_changes == 'true' && inputs.diff-targets != '' }}
       shell: bash
       run: |
+        # A runner that declares NIX_CI_STORE builds there, evaluating locally, as `build` does.
+        store=()
+        if [[ -n "${NIX_CI_STORE:-}" ]]; then store=(--store "$NIX_CI_STORE" --eval-store auto); fi
+
+        # Built locally once and pointed at the build store through NIX_REMOTE, which the store
+        # queries nvd makes honour; empty means the local store.
+        nvd="$(nix build --no-link --print-out-paths 'nixpkgs#nvd')/bin/nvd"
+
         pre_paths_file="$RUNNER_TEMP/pre-update-paths.txt"
         diff_output=""
 
@@ -240,7 +252,7 @@ runs:
           echo "::group::Building post-update: $target"
           # --keep-going and tolerate failure so a single broken target does
           # not abort the loop. Whatever built still gets pushed below.
-          if ! nix build --keep-going ".#${target}" --no-link; then
+          if ! nix build "${store[@]}" --keep-going ".#${target}" --no-link; then
             echo "::endgroup::"
             echo "::warning::Post-update build failed for ${target}; skipping its diff."
             printf -- '- `%s` — post-update build failed\n' "$target" >> "$RUNNER_TEMP/build-failures.txt"
@@ -248,7 +260,7 @@ runs:
           fi
           echo "::endgroup::"
 
-          new_path=$(nix path-info ".#${target}")
+          new_path=$(nix path-info "${store[@]}" ".#${target}")
 
           if [[ "$old_path" == "$new_path" ]]; then
             diff_output+=$'\n\n<details>\n<summary><code>'"$target"$'</code> — no change</summary>\n\nStore path unchanged: `'"$new_path"$'`\n</details>'
@@ -256,7 +268,7 @@ runs:
           fi
 
           echo "::group::nvd diff: $target"
-          nvd_result=$(nix run 'nixpkgs#nvd' -- --color never diff "$old_path" "$new_path" 2>&1) || true
+          nvd_result=$(NIX_REMOTE="${NIX_CI_STORE:-}" "$nvd" --color never diff "$old_path" "$new_path" 2>&1) || true
           echo "$nvd_result"
           echo "::endgroup::"
 
@@ -281,23 +293,28 @@ runs:
       if: ${{ always() && steps.check.outputs.has_changes == 'true' && inputs.diff-targets != '' }}
       shell: bash
       run: |
+        store=() nix_store=(nix-store)
+        if [[ -n "${NIX_CI_STORE:-}" ]]; then
+          store=(--store "$NIX_CI_STORE" --eval-store auto)
+          nix_store+=(--store "$NIX_CI_STORE")
+        fi
         : > "$RUNNER_TEMP/post-update-paths.txt"
         while IFS= read -r target; do
           [[ -z "$target" ]] && continue
           # Resolve the whole derivation closure (including outputs) and keep
           # only paths that exist in the store, so partially built targets
           # still contribute their finished dependencies.
-          drv=$(nix path-info --derivation ".#${target}" 2>/dev/null || true)
+          drv=$(nix path-info "${store[@]}" --derivation ".#${target}" 2>/dev/null || true)
           [[ -z "$drv" ]] && continue
           # Build-closure outputs minus the .drv files themselves (we publish
           # built outputs, not derivations).
-          nix-store --query --requisites --include-outputs "$drv" 2>/dev/null \
+          "${nix_store[@]}" --query --requisites --include-outputs "$drv" 2>/dev/null \
             | { grep -v '\.drv$' || true; } | sort -u > "$RUNNER_TEMP/candidates.txt"
           # Keep only paths valid in the store. --print-invalid lists the
           # missing ones in a single call, so a partial build still
           # contributes its finished outputs without spawning a process per
           # path.
-          xargs -r nix-store --check-validity --print-invalid \
+          xargs -r "${nix_store[@]}" --check-validity --print-invalid \
             < "$RUNNER_TEMP/candidates.txt" 2>/dev/null \
             | sort -u > "$RUNNER_TEMP/invalid.txt"
           comm -23 "$RUNNER_TEMP/candidates.txt" "$RUNNER_TEMP/invalid.txt" \
@@ -319,26 +336,14 @@ runs:
       shell: bash
       env:
         STORE_PATHS_FILE: ${{ steps.post-paths.outputs.path-file }}
-        CACHE_S3_URL: ${{ inputs.cache-s3-url }}
+        CACHE_URL: ${{ inputs.cache-s3-url }}
         STORE_PARAMS: ${{ inputs.store-params }}
         AWS_ACCESS_KEY_ID: ${{ inputs.aws-access-key-id }}
         AWS_SECRET_ACCESS_KEY: ${{ inputs.aws-secret-access-key }}
-      run: |
-        # No signing here: the caller's setup-nix registers the key via nix.conf's
-        # secret-key-files, so locally-built paths already carry a signature.
-        #
-        # `compression` is a BinaryCacheStore setting, settable only as a URL query parameter
-        # (`--option compression zstd` is silently ignored), so the store params are appended here
-        # unless the caller's URL names a compression itself.
-        if [[ -n "$STORE_PARAMS" ]]; then
-          case "$CACHE_S3_URL" in
-            *compression=*) ;;
-            *\?*) CACHE_S3_URL="$CACHE_S3_URL&$STORE_PARAMS" ;;
-            *) CACHE_S3_URL="$CACHE_S3_URL?$STORE_PARAMS" ;;
-          esac
-        fi
-        # `< file` rather than `-a file`: BSD xargs on the macOS runners has no -a.
-        xargs < "$STORE_PATHS_FILE" nix copy --to "$CACHE_S3_URL"
+      # The build action's push: it copies from NIX_CI_STORE when the runner declares one, signs with
+      # setup-nix's key on the way out (a remote store's daemon signs nothing), and applies the store
+      # params. The whole repository is checked out at this action's ref, so the sibling is there.
+      run: '"$GITHUB_ACTION_PATH/../build/push.sh" "$STORE_PATHS_FILE"'
 
     - name: Publish kasha manifest
       # Only after a successful push, so a manifest never names paths the cache does not serve.

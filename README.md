@@ -84,13 +84,18 @@ require approval for outside contributors' workflow runs.
         aarch64-darwin:macos-26
       self-hosted-runner-mapping: |
         x86_64-linux:homelab
+      self-hosted-check-runner: homelab
       box-url: ${{ vars.KASHA_BOX_URL }}
     secrets:
       box-token: ${{ secrets.KASHA_BOX_TOKEN }}
       # ...plus the S3 secrets above, for the hosted legs
 ```
 
-A runner that sets `NIX_CI_STORE` builds in that store (see [Remote store](#remote-store)).
+`self-hosted-check-runner` moves the check, discover and result jobs the same way. A runner that
+sets `NIX_CI_STORE` builds in that store (see [Remote store](#remote-store)).
+
+`update-pr.yaml` runs only on schedule or dispatch, so it needs no fork fallback: set `runs-on` to
+the self-hosted label directly.
 
 ### A devShell-only flake
 
@@ -269,8 +274,8 @@ without the check a pasted wrong key only shows up as a cache that never hits.
 ## Remote store
 
 A self-hosted runner can send builds to a shared remote store by setting `NIX_CI_STORE` in its
-environment, for example `ssh-ng://nixci@builder?ssh-key=/etc/nixci/key`. `build` then evaluates on
-the runner and builds, queries and pushes in that store; callers change nothing, and hosted legs of the
+environment, for example `ssh-ng://nixci@builder?ssh-key=/etc/nixci/key`. `build` and
+`update-lock-pr` then evaluate on the runner and build, query and push in that store; callers change nothing, and hosted legs of the
 same matrix, which lack the variable, behave as before. The store user may be untrusted: only
 content-addressed recipes and sources are uploaded to it. The store must build for the runner's own
 system, since `uncached-leaves` filters derivations by it. Pushes are signed as described under
