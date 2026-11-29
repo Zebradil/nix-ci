@@ -167,7 +167,9 @@ workflow takes its token permissions from the calling job, which must grant `con
 `pull-requests: write` either way.
 
 `diff-targets` are built before and after the update so the PR body can carry an [nvd] diff of what
-actually changed. Targets whose system does not match the runner are skipped.
+actually changed. Targets whose system does not match the runner are skipped. On a runner with a
+[remote store](#remote-store) the diff comes from `nix store diff-closures` instead: nvd reads the
+roots from the local filesystem, where those paths never land.
 
 ## Actions
 

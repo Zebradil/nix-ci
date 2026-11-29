@@ -2,8 +2,9 @@ name: Update flake.lock PR
 description: >
   Runs `nix flake update`, and if that changes flake.lock, pushes a branch and opens (or updates) a
   pull request targeting the repository's default branch. When `diff-targets` is set, it also builds
-  each target before and after the update, attaches an nvd package diff to the PR body, and — when
-  `cache-s3-url` is set — pushes the resulting post-update paths to a binary cache.
+  each target before and after the update, attaches a package diff to the PR body (nvd, or `nix
+  store diff-closures` in a remote store), and — when `cache-s3-url` is set — pushes the resulting
+  post-update paths to a binary cache.
 
   If flake.lock is already up to date and an open update PR exists from `branch-name`, that PR is
   closed instead.
@@ -44,7 +45,7 @@ inputs:
     default: 'true'
   diff-targets:
     description: >
-      Newline-separated list of flake attributes to build before and after the update for an nvd
+      Newline-separated list of flake attributes to build before and after the update for a
       package diff (e.g. 'checks.x86_64-linux.tuxedo-build'). Leave empty to skip building and
       diffing entirely.
     required: false
@@ -146,7 +147,7 @@ runs:
           fi
         done <<< "$DIFF_TARGETS"
         if [[ ! -s "$RUNNER_TEMP/diff-targets.txt" ]]; then
-          echo "::notice::No diff targets match the runner system; nvd diff will be skipped."
+          echo "::notice::No diff targets match the runner system; package diff will be skipped."
         fi
 
     - name: Update flake.lock
@@ -213,7 +214,7 @@ runs:
         # Restore the updated flake.lock for subsequent steps.
         cp "$RUNNER_TEMP/new-flake.lock" flake.lock
 
-    - name: Generate nvd diff
+    - name: Generate package diff
       if: ${{ steps.check.outputs.has_changes == 'true' && inputs.diff-targets != '' }}
       shell: bash
       run: |
@@ -221,9 +222,18 @@ runs:
         store=()
         if [[ -n "${NIX_CI_STORE:-}" ]]; then store=(--store "$NIX_CI_STORE" --eval-store auto); fi
 
-        # Built locally once and pointed at the build store through NIX_REMOTE, which the store
-        # queries nvd makes honour; empty means the local store.
-        nvd="$(nix build --no-link --print-out-paths 'nixpkgs#nvd')/bin/nvd"
+        # nvd stats both roots and reads a system's `sw` symlink on the local filesystem before it
+        # queries any store, so it cannot see paths that exist only in NIX_CI_STORE. There,
+        # `nix store diff-closures` reads the closures through the store API instead; it colours
+        # its output even into a pipe and ignores NO_COLOR, hence the sed.
+        if [[ -n "${NIX_CI_STORE:-}" ]]; then
+          package_diff() {
+            nix store diff-closures --store "$NIX_CI_STORE" "$1" "$2" 2>&1 | sed $'s/\033\\[[0-9;]*m//g'
+          }
+        else
+          nvd="$(nix build --no-link --print-out-paths 'nixpkgs#nvd')/bin/nvd"
+          package_diff() { "$nvd" --color never diff "$1" "$2" 2>&1; }
+        fi
 
         pre_paths_file="$RUNNER_TEMP/pre-update-paths.txt"
         diff_output=""
@@ -267,12 +277,12 @@ runs:
             continue
           fi
 
-          echo "::group::nvd diff: $target"
-          nvd_result=$(NIX_REMOTE="${NIX_CI_STORE:-}" "$nvd" --color never diff "$old_path" "$new_path" 2>&1) || true
-          echo "$nvd_result"
+          echo "::group::Package diff: $target"
+          diff_result=$(package_diff "$old_path" "$new_path") || true
+          echo "$diff_result"
           echo "::endgroup::"
 
-          diff_output+=$'\n\n<details open>\n<summary><code>'"$target"$'</code></summary>\n\n```\n'"$nvd_result"$'\n```\n</details>'
+          diff_output+=$'\n\n<details open>\n<summary><code>'"$target"$'</code></summary>\n\n```\n'"$diff_result"$'\n```\n</details>'
         done < "$RUNNER_TEMP/diff-targets.txt"
 
         max_len=50000
