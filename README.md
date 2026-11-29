@@ -95,7 +95,8 @@ require approval for outside contributors' workflow runs.
 sets `NIX_CI_STORE` builds in that store (see [Remote store](#remote-store)).
 
 `update-pr.yaml` runs only on schedule or dispatch, so it needs no fork fallback: set `runs-on` to
-the self-hosted label directly.
+the self-hosted label directly, and pass the same `box-url` and `box-token` to push its post-update
+builds to the box rather than to `cache-s3-url`.
 
 ### A devShell-only flake
 

@@ -76,6 +76,15 @@ on:
         type: string
         required: false
         default: ''
+      box-url:
+        description: >
+          `https://` URL of a kasha box the post-update builds are pushed to instead of
+          `cache-s3-url`, when `box-token` is set too. The box mirrors them up to its remote on
+          its own schedule, so a runner on the box's network pushes over the LAN rather than the
+          internet. Not a secret; source it from `vars`.
+        type: string
+        required: false
+        default: ''
       octo-sts-domain:
         description: >
           octo-sts domain to exchange the job's OIDC token at for the token that creates the PR, an
@@ -113,6 +122,9 @@ on:
         required: false
       aws-secret-access-key:
         description: AWS secret access key for the S3 push.
+        required: false
+      box-token:
+        description: Write token for `box-url`.
         required: false
 
 jobs:
@@ -165,6 +177,7 @@ jobs:
           branch-name: ${{ inputs.branch-name }}
           auto-merge: ${{ inputs.auto-merge }}
           diff-targets: ${{ inputs.diff-targets }}
-          cache-s3-url: ${{ secrets.cache-s3-url }}
+          cache-s3-url: ${{ inputs.box-url != '' && secrets.box-token != '' && inputs.box-url || secrets.cache-s3-url }}
+          cache-token: ${{ inputs.box-url != '' && secrets.box-token || '' }}
           aws-access-key-id: ${{ secrets.aws-access-key-id }}
           aws-secret-access-key: ${{ secrets.aws-secret-access-key }}

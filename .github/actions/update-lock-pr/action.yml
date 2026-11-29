@@ -52,9 +52,16 @@ inputs:
     default: ''
   cache-s3-url:
     description: >
-      S3 URL for `nix copy --to` (e.g. s3://my-bucket?region=eu-central-1). Leave empty to skip
-      pushing the post-update build results anywhere — they still get built for the diff, but stay
-      local to the runner and are gone once it's torn down.
+      Target for `nix copy --to`: an S3 URL (e.g. s3://my-bucket?region=eu-central-1) with the AWS
+      credentials, or a kasha box's `https://` URL with `cache-token`. Leave empty to skip pushing
+      the post-update build results anywhere — they still get built for the diff, but stay local
+      to the runner and are gone once it's torn down.
+    required: false
+    default: ''
+  cache-token:
+    description: >
+      Write token for an http(s) `cache-s3-url` (a kasha box), sent as the netrc password for that
+      host only. Also authorizes the manifest publish.
     required: false
     default: ''
   store-params:
@@ -342,11 +349,14 @@ runs:
 
     - name: Push post-update builds to cache
       id: push
-      if: ${{ always() && steps.post-paths.outputs.has_paths == 'true' && inputs.cache-s3-url != '' && inputs.aws-access-key-id != '' && inputs.aws-secret-access-key != '' }}
+      if: >-
+        ${{ always() && steps.post-paths.outputs.has_paths == 'true' && inputs.cache-s3-url != ''
+            && (inputs.cache-token != '' || (inputs.aws-access-key-id != '' && inputs.aws-secret-access-key != '')) }}
       shell: bash
       env:
         STORE_PATHS_FILE: ${{ steps.post-paths.outputs.path-file }}
         CACHE_URL: ${{ inputs.cache-s3-url }}
+        CACHE_TOKEN: ${{ inputs.cache-token }}
         STORE_PARAMS: ${{ inputs.store-params }}
         AWS_ACCESS_KEY_ID: ${{ inputs.aws-access-key-id }}
         AWS_SECRET_ACCESS_KEY: ${{ inputs.aws-secret-access-key }}
@@ -370,6 +380,7 @@ runs:
         s3-url: ${{ inputs.cache-s3-url }}
         aws-access-key-id: ${{ inputs.aws-access-key-id }}
         aws-secret-access-key: ${{ inputs.aws-secret-access-key }}
+        kasha-token: ${{ inputs.cache-token }}
 
     - name: Create or update PR
       if: ${{ steps.check.outputs.has_changes == 'true' }}
