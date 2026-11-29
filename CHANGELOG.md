@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.4.0](https://github.com/Zebradil/nix-ci/compare/v4.3.0...v4.4.0) (2026-11-29)
+
+
+### Features
+
+* **update-lock-pr:** render package diff as one table across targets ([95f1f08](https://github.com/Zebradil/nix-ci/commit/95f1f0818ac0a3035af3b1abdd6e7e538ef8ef27))
+
 ## [4.3.0](https://github.com/Zebradil/nix-ci/compare/v4.2.0...v4.3.0) (2026-11-29)
 
 
