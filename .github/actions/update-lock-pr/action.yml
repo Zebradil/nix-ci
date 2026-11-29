@@ -3,8 +3,8 @@ description: >
   Runs `nix flake update`, and if that changes flake.lock, pushes a branch and opens (or updates) a
   pull request targeting the repository's default branch. When `diff-targets` is set, it also builds
   each target before and after the update, attaches a `nix store diff-closures` package diff to the
-  PR body, and — when `cache-s3-url` is set — pushes the resulting post-update paths to a binary
-  cache.
+  PR body as a table merged across targets, and — when `cache-s3-url` is set — pushes the resulting
+  post-update paths to a binary cache.
 
   If flake.lock is already up to date and an open update PR exists from `branch-name`, that PR is
   closed instead.
@@ -231,14 +231,17 @@ runs:
 
         # diff-closures reads both closures through the store API, so it works in NIX_CI_STORE,
         # where nvd and dix cannot: they resolve the roots on the local filesystem first. It colours
-        # its output even into a pipe and ignores NO_COLOR, hence the sed.
+        # its output even into a pipe and ignores NO_COLOR, hence the sed. Its stderr stays in the
+        # log: the output is parsed into a table, where a warning line would pose as a package.
         package_diff() {
-          nix store diff-closures --store "${NIX_CI_STORE:-auto}" "$1" "$2" 2>&1 \
+          nix store diff-closures --store "${NIX_CI_STORE:-auto}" "$1" "$2" \
             | sed $'s/\033\\[[0-9;]*m//g'
         }
 
         pre_paths_file="$RUNNER_TEMP/pre-update-paths.txt"
-        diff_output=""
+        diff_lines="$RUNNER_TEMP/package-diff-lines.tsv"
+        : > "$diff_lines"
+        unchanged_output=""
 
         # Store paths never contain '=', so the first field is the target and the rest is
         # the path. A function rather than an associative array, for bash 3.2 on macOS.
@@ -275,17 +278,28 @@ runs:
           new_path=$(nix path-info "${store[@]}" ".#${target}")
 
           if [[ "$old_path" == "$new_path" ]]; then
-            diff_output+=$'\n\n<details>\n<summary><code>'"$target"$'</code> — no change</summary>\n\nStore path unchanged: `'"$new_path"$'`\n</details>'
+            unchanged_output+=$'\n\n<details>\n<summary><code>'"$target"$'</code> — no change</summary>\n\nStore path unchanged: `'"$new_path"$'`\n</details>'
             continue
           fi
 
           echo "::group::Package diff: $target"
-          diff_result=$(package_diff "$old_path" "$new_path") || true
+          diff_result=$(package_diff "$old_path" "$new_path") \
+            || echo "::warning::nix store diff-closures failed for ${target}."
           echo "$diff_result"
           echo "::endgroup::"
 
-          diff_output+=$'\n\n<details open>\n<summary><code>'"$target"$'</code></summary>\n\n```\n'"$diff_result"$'\n```\n</details>'
+          # The bare "<target>\t" line counts the target even when its diff is empty.
+          printf '%s\t\n' "$target" >> "$diff_lines"
+          if [[ -n "$diff_result" ]]; then
+            printf '%s\n' "$diff_result" | awk -v t="$target" '{ print t "\t" $0 }' >> "$diff_lines"
+          fi
         done < "$RUNNER_TEMP/diff-targets.txt"
+
+        diff_output=""
+        if [[ -s "$diff_lines" ]]; then
+          diff_output=$("$GITHUB_ACTION_PATH/package-diff-table.sh" "$diff_lines")
+        fi
+        diff_output+="$unchanged_output"
 
         max_len=50000
         if [[ ${#diff_output} -gt $max_len ]]; then
