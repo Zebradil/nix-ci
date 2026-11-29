@@ -58,8 +58,39 @@ Every run that can read the secrets publishes — pushes to `main` and pull requ
 repository itself — so a pull request's build is already in the cache when it merges. Fork pull
 requests get no secrets and build without publishing.
 
+Each system's `checks` set builds as one job, through nix-fast-build. Builds start without waiting
+for `nix flake check`, so the job to mark as required is `result` (shown as `ci / result` for the
+caller above), which passes only when the check, discovery and every build passed.
+
+`check-flake-args` defaults to `--no-build`; add `--all-systems` to also evaluate systems the
+runner mapping leaves out.
+
 `cache-url` and `cache-public-key` are for caches other than the Zebradil one, which `setup-nix`
 already adds.
+
+### Self-hosted runners and a kasha box
+
+`self-hosted-runner-mapping` routes systems to your own runners, for every run except a fork pull
+request, which keeps the hosted runner from `runner-mapping`. A self-hosted leg publishes only from
+runs that are not pull requests, to `box-url` with `box-token` (or to `cache-s3-url` when no box is
+set); its pull-request builds stay warm in the runner's store, and the box token never reaches a
+pull request job. Routing forks away is not a security boundary, since a fork can edit the caller;
+require approval for outside contributors' workflow runs.
+
+```yaml
+    with:
+      runner-mapping: |
+        x86_64-linux:ubuntu-latest
+        aarch64-darwin:macos-26
+      self-hosted-runner-mapping: |
+        x86_64-linux:homelab
+      box-url: ${{ vars.KASHA_BOX_URL }}
+    secrets:
+      box-token: ${{ secrets.KASHA_BOX_TOKEN }}
+      # ...plus the S3 secrets above, for the hosted legs
+```
+
+A runner that sets `NIX_CI_STORE` builds in that store (see [Remote store](#remote-store)).
 
 ### A devShell-only flake
 
@@ -106,6 +137,9 @@ on:
 
 jobs:
   update:
+    permissions:
+      contents: write
+      pull-requests: write
     uses: zebradil/nix-ci/.github/workflows/update-pr.yaml@v3.2.1
     with:
       auto-merge: true
@@ -121,6 +155,11 @@ Configure a GitHub App and pass its credentials. A PR created with `GITHUB_TOKEN
 `pull_request` events, so your own CI never runs on it — which defeats auto-merge and leaves the
 update unverified. The workflow still works without an App and tells you, in the PR body, that it
 is degraded.
+
+Instead of App credentials, pass `octo-sts-domain` to get the token from an [octo-sts] trust
+policy (`octo-sts-identity`, default `flake-update`) and grant the job `id-token: write`. The
+workflow takes its token permissions from the calling job, which must grant `contents: write` and
+`pull-requests: write` either way.
 
 `diff-targets` are built before and after the update so the PR body can carry an [nvd] diff of what
 actually changed. Targets whose system does not match the runner are skipped.
@@ -172,6 +211,15 @@ closures — one per system, say — need distinct groups, or the newest job's g
 others'. `build` takes `attr` per job, so the default already keeps them apart.
 
 Manifests are best-effort, like the push itself: a broken cache slows CI down, it never fails it.
+
+The `ci.yaml` workflow takes `kasha-attr` as a `format()` string (`{0}` the attribute, `{1}` its
+system), to keep a retention group name a cache already holds generations under. With
+`release-manifest: true`, a push that bumps `.release-please-manifest.json` also files its
+manifests under the release tag; a tag's group never gets a newer generation, so consumers pinned
+to that release keep hitting the cache. `kasha-manifest-source: workspace` publishes with
+`./.github/actions/emit-manifest` from the caller's checkout instead of the pinned release, which is
+how kasha tests that action in its own CI. The `build` action takes `kasha-release-branch` for the
+same second manifest.
 
 ## Job summary
 
@@ -255,5 +303,6 @@ a workflow and the actions it runs never drift apart.
 
 [nvd]: https://git.sr.ht/~khumba/nvd
 [kasha]: https://github.com/Zebradil/kasha
+[octo-sts]: https://github.com/octo-sts/app
 [release-please]: https://github.com/googleapis/release-please
 [actions/runner#1348]: https://github.com/actions/runner/issues/1348

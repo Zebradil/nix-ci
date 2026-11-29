@@ -13,9 +13,17 @@ name: Update flake.lock (PR)
 # The action refs below are pinned to this workflow's own version and bumped by the release, so a
 # workflow never runs actions from a different release than the one it shipped in.
 #
+# The job takes its token permissions from the caller, which must grant `contents: write` and
+# `pull-requests: write`, plus `id-token: write` for octo-sts. A called workflow can only narrow
+# what its caller grants, so declaring `id-token: write` here would break every caller that uses
+# an App and does not grant it.
+#
 # Usage:
 #   jobs:
 #     update:
+#       permissions:
+#         contents: write
+#         pull-requests: write
 #       uses: zebradil/nix-ci/.github/workflows/update-pr.yaml@v0.1.0
 #       with:
 #         diff-targets: |
@@ -68,6 +76,20 @@ on:
         type: string
         required: false
         default: ''
+      octo-sts-domain:
+        description: >
+          octo-sts domain to exchange the job's OIDC token at for the token that creates the PR, an
+          alternative to `app-id` that needs no stored secret. The trust policy is looked up by
+          `octo-sts-identity` in the repository owner's `.github` repository. Takes precedence over
+          `app-id`; if the exchange fails, the App or GITHUB_TOKEN is used instead.
+        type: string
+        required: false
+        default: ''
+      octo-sts-identity:
+        description: Name of the octo-sts trust policy.
+        type: string
+        required: false
+        default: flake-update
     secrets:
       app-id:
         description: >
@@ -93,15 +115,9 @@ on:
         description: AWS secret access key for the S3 push.
         required: false
 
-permissions:
-  contents: read
-
 jobs:
   update:
     runs-on: ${{ inputs.runs-on }}
-    permissions:
-      contents: write
-      pull-requests: write
     env:
       # The `secrets` context is not available in a step-level `if:`, so the presence check is
       # hoisted to job level where it is.
@@ -109,9 +125,19 @@ jobs:
     steps:
       # Minted before checkout so that actions/checkout can bake the push credentials into the
       # git remote in one step.
+      - name: Exchange OIDC token for GitHub token
+        id: sts
+        if: ${{ inputs.octo-sts-domain != '' }}
+        continue-on-error: true
+        uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
+        with:
+          domain: ${{ inputs.octo-sts-domain }}
+          scope: ${{ github.repository_owner }}
+          identity: ${{ inputs.octo-sts-identity }}
+
       - name: Generate app token
         id: app-token
-        if: ${{ env.HAS_APP_CREDS == 'true' }}
+        if: ${{ env.HAS_APP_CREDS == 'true' && steps.sts.outputs.token == '' }}
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.app-id }}
@@ -122,7 +148,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ steps.app-token.outputs.token || github.token }}
+          token: ${{ steps.sts.outputs.token || steps.app-token.outputs.token || github.token }}
 
       - name: Setup Nix
         uses: zebradil/nix-ci/.github/actions/setup-nix@v3.2.1 # x-release-please-version
@@ -134,8 +160,8 @@ jobs:
       - name: Update flake.lock and open PR
         uses: zebradil/nix-ci/.github/actions/update-lock-pr@v3.2.1 # x-release-please-version
         with:
-          token: ${{ steps.app-token.outputs.token || github.token }}
-          has-app-token: ${{ steps.app-token.outputs.token != '' }}
+          token: ${{ steps.sts.outputs.token || steps.app-token.outputs.token || github.token }}
+          has-app-token: ${{ (steps.sts.outputs.token || steps.app-token.outputs.token) != '' }}
           branch-name: ${{ inputs.branch-name }}
           auto-merge: ${{ inputs.auto-merge }}
           diff-targets: ${{ inputs.diff-targets }}

@@ -106,6 +106,14 @@ inputs:
       generation evicts the others'.
     required: false
     default: ''
+  kasha-release-branch:
+    description: >
+      Also file the manifest under this branch name, typically the release tag the pushed commit
+      becomes. kasha's retention keeps the newest generation of every (flake, branch, attr) group,
+      and a tag's group never gets a newer one, so consumers pinned to that release keep hitting
+      the cache after `main` generations have been swept. Empty files one manifest only.
+    required: false
+    default: ''
 
 outputs:
   paths-file:
@@ -308,6 +316,20 @@ runs:
         flake: ${{ inputs.kasha-flake }}
         paths-file: ${{ steps.paths.outputs.file || steps.attr-set-paths.outputs.file }}
         attr: ${{ inputs.kasha-attr || inputs.attr }}
+        s3-url: ${{ inputs.cache-s3-url }}
+        aws-access-key-id: ${{ inputs.aws-access-key-id }}
+        aws-secret-access-key: ${{ inputs.aws-secret-access-key }}
+        kasha-token: ${{ inputs.cache-token }}
+
+    - name: Publish kasha manifest for the release branch
+      if: ${{ always() && steps.pushed.outputs.any == 'true' && inputs.kasha-release-branch != '' }}
+      continue-on-error: true
+      uses: zebradil/kasha/.github/actions/emit-manifest@b963401989b5d711dd25a81978801aee0271d3dc # v0.19.0
+      with:
+        flake: ${{ inputs.kasha-flake }}
+        paths-file: ${{ steps.paths.outputs.file || steps.attr-set-paths.outputs.file }}
+        attr: ${{ inputs.kasha-attr || inputs.attr }}
+        branch: ${{ inputs.kasha-release-branch }}
         s3-url: ${{ inputs.cache-s3-url }}
         aws-access-key-id: ${{ inputs.aws-access-key-id }}
         aws-secret-access-key: ${{ inputs.aws-secret-access-key }}

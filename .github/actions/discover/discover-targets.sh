@@ -129,6 +129,11 @@ for type in ${DISCOVERY_TYPES:?DISCOVERY_TYPES is required}; do
 
 			if echo "$node" | jq -e '.derivation == true' >/dev/null 2>&1; then
 				add_os_target "$type" "$sys" "$sys"
+			elif [[ "${GROUP_BY_SYSTEM:-false}" == true ]]; then
+				# The whole set as one target; an empty set would be a job that builds nothing.
+				if echo "$node" | jq -e '.names | length > 0' >/dev/null; then
+					add_os_target "$type" "$sys" "$sys"
+				fi
 			else
 				while read -r name; do
 					add_os_target "$type" "$sys.$name" "$sys"
