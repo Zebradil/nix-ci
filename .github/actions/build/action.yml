@@ -48,7 +48,8 @@ inputs:
   attr:
     description: >
       strategy=uncached-leaves: one flake attribute, e.g. `checks.x86_64-linux.myhost-build`.
-      strategy=attr-set: a fragment holding a set of derivations, e.g. `checks.x86_64-linux`.
+      strategy=attr-set: a fragment holding a set of derivations, e.g. `checks.x86_64-linux`, or a
+      single derivation.
     required: true
   strategy:
     description: '`attr-set` or `uncached-leaves`. See the action description for which to use.'
@@ -266,14 +267,20 @@ runs:
         # Output closures only. Asking for each attribute's *build* closure would name every
         # nixpkgs input — tens of gigabytes that cache.nixos.org already serves, and none of it was
         # pushed. What a follow-up action needs is what actually landed in the cache.
+        #
+        # A plain assignment, not a process substitution, so an evaluation failure fails the step
+        # instead of leaving nothing to push. `null` marks an attr that is itself a derivation:
+        # its attrNames are the derivation's own fields, not members to build.
+        names=$(nix eval --json ".#${ATTR}" --apply \
+          'x: if (x.type or null) == "derivation" then null else builtins.attrNames x')
         attrs=()
-        # `nix eval --raw` emits no trailing newline, so a plain `read` loop drops the last name.
-        while IFS= read -r a || [[ -n "$a" ]]; do
-          [[ -n "$a" ]] && attrs+=(".#${ATTR}.${a}")
-        done < <(
-          nix eval --raw ".#${ATTR}" \
-            --apply 'cs: builtins.concatStringsSep "\n" (builtins.attrNames cs)'
-        )
+        if [[ "$names" == null ]]; then
+          attrs=(".#${ATTR}")
+        else
+          while IFS= read -r a; do
+            attrs+=(".#${ATTR}.${a}")
+          done < <(jq -r '.[]' <<<"$names")
+        fi
         : > "$RUNNER_TEMP/attr-set-paths.txt"
         if [[ ${#attrs[@]} -gt 0 ]]; then
           # Everything here was just built or was already substitutable, so this resolves without
