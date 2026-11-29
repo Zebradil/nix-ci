@@ -7,7 +7,7 @@ Three jobs, done once:
 - **Test flake outputs** — evaluate the flake, then build every declared output on a runner that can
   actually build it.
 - **Update flake inputs** — run `nix flake update` on a schedule and open a PR that shows what the
-  update really changes, as an [nvd] package diff, not just a lock-file hash bump.
+  update really changes, as a package diff, not just a lock-file hash bump.
 - **Publish to a binary cache** — sign and push what was built, to any S3-compatible cache, and
   publish a [kasha] generation manifest for it.
 
@@ -167,10 +167,11 @@ policy (`octo-sts-identity`, default `flake-update`) and grant the job `id-token
 workflow takes its token permissions from the calling job, which must grant `contents: write` and
 `pull-requests: write` either way.
 
-`diff-targets` are built before and after the update so the PR body can carry an [nvd] diff of what
-actually changed. Targets whose system does not match the runner are skipped. On a runner with a
-[remote store](#remote-store) the diff comes from `nix store diff-closures` instead: nvd reads the
-roots from the local filesystem, where those paths never land.
+`diff-targets` are built before and after the update so the PR body can carry a
+`nix store diff-closures` diff of what actually changed. Targets whose system does not match the
+runner are skipped. diff-closures rather than nvd or dix: it reads closures through the store API,
+so it works in a [remote store](#remote-store), where those tools look for the roots on the local
+filesystem and find nothing.
 
 ## Actions
 
@@ -309,7 +310,6 @@ pinning exists to prevent.
 Each reusable workflow calls its sibling actions at its own exact version, bumped by the release, so
 a workflow and the actions it runs never drift apart.
 
-[nvd]: https://git.sr.ht/~khumba/nvd
 [kasha]: https://github.com/Zebradil/kasha
 [octo-sts]: https://github.com/octo-sts/app
 [release-please]: https://github.com/googleapis/release-please

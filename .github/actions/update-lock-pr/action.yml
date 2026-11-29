@@ -2,9 +2,9 @@ name: Update flake.lock PR
 description: >
   Runs `nix flake update`, and if that changes flake.lock, pushes a branch and opens (or updates) a
   pull request targeting the repository's default branch. When `diff-targets` is set, it also builds
-  each target before and after the update, attaches a package diff to the PR body (nvd, or `nix
-  store diff-closures` in a remote store), and — when `cache-s3-url` is set — pushes the resulting
-  post-update paths to a binary cache.
+  each target before and after the update, attaches a `nix store diff-closures` package diff to the
+  PR body, and — when `cache-s3-url` is set — pushes the resulting post-update paths to a binary
+  cache.
 
   If flake.lock is already up to date and an open update PR exists from `branch-name`, that PR is
   closed instead.
@@ -229,18 +229,13 @@ runs:
         store=()
         if [[ -n "${NIX_CI_STORE:-}" ]]; then store=(--store "$NIX_CI_STORE" --eval-store auto); fi
 
-        # nvd stats both roots and reads a system's `sw` symlink on the local filesystem before it
-        # queries any store, so it cannot see paths that exist only in NIX_CI_STORE. There,
-        # `nix store diff-closures` reads the closures through the store API instead; it colours
+        # diff-closures reads both closures through the store API, so it works in NIX_CI_STORE,
+        # where nvd and dix cannot: they resolve the roots on the local filesystem first. It colours
         # its output even into a pipe and ignores NO_COLOR, hence the sed.
-        if [[ -n "${NIX_CI_STORE:-}" ]]; then
-          package_diff() {
-            nix store diff-closures --store "$NIX_CI_STORE" "$1" "$2" 2>&1 | sed $'s/\033\\[[0-9;]*m//g'
-          }
-        else
-          nvd="$(nix build --no-link --print-out-paths 'nixpkgs#nvd')/bin/nvd"
-          package_diff() { "$nvd" --color never diff "$1" "$2" 2>&1; }
-        fi
+        package_diff() {
+          nix store diff-closures --store "${NIX_CI_STORE:-auto}" "$1" "$2" 2>&1 \
+            | sed $'s/\033\\[[0-9;]*m//g'
+        }
 
         pre_paths_file="$RUNNER_TEMP/pre-update-paths.txt"
         diff_output=""
@@ -300,7 +295,7 @@ runs:
         fi
 
         if [[ -n "$diff_output" ]]; then
-          printf '%s\n' "$diff_output" > "$RUNNER_TEMP/nvd-diff.md"
+          printf '%s\n' "$diff_output" > "$RUNNER_TEMP/package-diff.md"
         fi
 
     - name: Collect post-update store paths
@@ -418,9 +413,9 @@ runs:
           fi
           printf '### Updated inputs\n\n'
           printf '%s\n\n' "$input_summary"
-          if [[ -f "$RUNNER_TEMP/nvd-diff.md" ]]; then
+          if [[ -f "$RUNNER_TEMP/package-diff.md" ]]; then
             printf '### Package diff\n\n'
-            cat "$RUNNER_TEMP/nvd-diff.md"
+            cat "$RUNNER_TEMP/package-diff.md"
             printf '\n'
           fi
         } > "$RUNNER_TEMP/pr-body.md"
