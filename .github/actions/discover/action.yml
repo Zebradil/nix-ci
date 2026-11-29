@@ -33,6 +33,13 @@ inputs:
     default: |
       x86_64-linux:ubuntu-latest
       aarch64-darwin:macos-26
+  group-by-system:
+    description: >
+      'true' emits one target per system for per-system types, `checks.x86_64-linux` rather than
+      each of its members: the shape `build`'s `attr-set` strategy takes. OS configuration types
+      are unaffected, and `attr-filter` then matches the per-system attribute.
+    required: false
+    default: 'false'
   attr-filter:
     description: >
       Optional regex applied to each discovered attribute name; non-matching targets are dropped.
@@ -62,4 +69,5 @@ runs:
         DISCOVERY_TYPES: ${{ inputs.discovery-types }}
         RUNNER_MAPPING: ${{ inputs.runner-mapping }}
         ATTR_FILTER: ${{ inputs.attr-filter }}
+        GROUP_BY_SYSTEM: ${{ inputs.group-by-system }}
       run: "$GITHUB_ACTION_PATH/discover-targets.sh"

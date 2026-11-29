@@ -3,24 +3,26 @@ name: Nix CI
 # Reusable workflow: evaluate a flake, then build every declared output on a runner that can
 # actually build it, publishing the results to a binary cache.
 #
-#   1. check     — `nix flake check --no-build` plus optional `nix fmt -- --check`
+#   1. check     — `nix flake check` plus optional `nix fmt -- --check`
 #   2. discover  — enumerate flake outputs into a build matrix
-#   3. build     — one job per discovered attribute, pushing what it built and publishing a kasha
+#   3. build     — one job per discovered target, pushing what it built and publishing a kasha
 #                  generation manifest for it
+#   4. result    — one status that is green only when all of the above are; make it the required
+#                  check
+#
+# `build` waits for `discover` only. It uses nothing `check` produces, and a flake check can take
+# minutes; `result` still fails the run when `check` does.
 #
 # Every run that has the cache secrets publishes: pushes to the default branch and pull requests
 # from the repository itself alike, so a pull request's build is a cache hit on the branch it
 # merges into. Fork pull requests receive no secrets, so they build without publishing. Publishing
 # from same-repository branches is the same trust boundary as merge access: a branch can edit this
-# workflow and read the signing key anyway.
+# workflow and read the signing key anyway. Legs routed through `self-hosted-runner-mapping` are
+# the exception: they publish from non-pull-request runs only.
 #
 # There is no cache-probe job. Both build strategies establish for themselves what is already
 # cached — `attr-set` through nix-fast-build's `--skip-cached`, `uncached-leaves` through
 # `build-set.sh` — so a separate probe would only save spawning a job that exits in seconds.
-#
-# This is the batteries-included path. A repository that needs to do something else with the
-# pushed closure — notify a mirror, say — should call the `build` action directly, since it exposes
-# `paths-file` and this wrapper does not forward outputs.
 #
 # The action refs below are pinned to this workflow's own version and bumped by the release, so a
 # workflow never runs actions from a different release than the one it shipped in.
@@ -33,7 +35,7 @@ name: Nix CI
 #         discovery-types: checks
 #       secrets:
 #         cache-signing-key: ${{ secrets.CACHE_SIGNING_KEY }}
-#         cache-s3-url: ${{ secrets.CACHE_S3_URL }}
+#         cache-s3-url: ${{ vars.CACHE_S3_URL }}
 #         aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
 #         aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
 
@@ -55,26 +57,57 @@ on:
         default: |
           x86_64-linux:ubuntu-latest
           aarch64-darwin:macos-26
+      self-hosted-runner-mapping:
+        description: >
+          `<nix-system>:<runner-label>` pairs that take precedence over `runner-mapping` on trusted
+          runs: anything but a pull request from a fork. That is routing, not a security boundary —
+          a fork can edit the caller — so pair it with the repository's approval requirement for
+          outside contributors. Legs routed here publish from non-pull-request runs only, to
+          `box-url` when it is set and to `cache-s3-url` otherwise; their pull-request builds stay
+          warm in the runner's own store. Labels must not also appear in `runner-mapping`.
+        type: string
+        required: false
+        default: ''
       attr-filter:
-        description: Optional regex; discovered attributes that do not match are dropped.
+        description: >
+          Optional regex; discovered targets that do not match are dropped. With `attr-set` it
+          matches per-system attributes such as `checks.x86_64-linux`.
         type: string
         required: false
         default: ''
       build-strategy:
         description: >
-          `attr-set` (nix-fast-build, for package and library flakes) or `uncached-leaves` (for
-          NixOS/nix-darwin system toplevels, which must never be realized on a runner). See the
+          `attr-set` (nix-fast-build, for package and library flakes) builds one target per system,
+          the whole `<type>.<system>` set. `uncached-leaves` (for NixOS/nix-darwin system toplevels,
+          which must never be realized on a runner) builds one target per attribute. See the
           `build` action's description for why the distinction exists.
         type: string
         required: false
         default: attr-set
       check-flake:
         description: >
-          Run `nix flake check --no-build`. Worth keeping even when the build job covers `checks`:
-          it is the only thing that catches an eval error in an output the matrix does not touch.
+          Run `nix flake check`. Worth keeping even when the build job covers `checks`: it is the
+          only thing that catches an eval error in an output the matrix does not touch.
         type: boolean
         required: false
         default: true
+      check-flake-args:
+        description: >
+          Arguments to `nix flake check`. Keep `--no-build`: the build job builds every check on a
+          runner that matches its system. Add `--all-systems` to evaluate systems the matrix has no
+          runner for.
+        type: string
+        required: false
+        default: --no-build
+      instantiate-checks:
+        description: >
+          Instantiate every `checks.<runner-system>` derivation before the flake check. A check
+          whose closure holds source paths created during evaluation (`builtins.path`) otherwise
+          fails `--no-build` with "path '…' is not valid": the check's outPath is evaluated but
+          never instantiated, so those paths are never written to the store.
+        type: boolean
+        required: false
+        default: false
       check-formatting:
         description: Run `nix fmt -- --check`.
         type: boolean
@@ -92,11 +125,43 @@ on:
         type: string
         required: false
         default: ''
+      box-url:
+        description: >
+          `https://` URL of a kasha box that `self-hosted-runner-mapping` legs publish to, with
+          `box-token`. Not a secret; source it from `vars`.
+        type: string
+        required: false
+        default: ''
       check-runner:
-        description: Runner label for the check and discover jobs.
+        description: Runner label for the check, discover and result jobs.
         type: string
         required: false
         default: ubuntu-latest
+      kasha-attr:
+        description: >
+          Retention group the kasha manifest is filed under, as a `format()` string: `{0}` is the
+          built attribute, `{1}` its system. Empty means `{0}`. Override only to keep a group name
+          an existing cache already holds generations under.
+        type: string
+        required: false
+        default: ''
+      kasha-manifest-source:
+        description: >
+          `release` publishes manifests with the emit-manifest action this release of nix-ci pins.
+          `workspace` uses `./.github/actions/emit-manifest` from the caller's checkout instead:
+          kasha's own CI, testing the action from the commit under test.
+        type: string
+        required: false
+        default: release
+      release-manifest:
+        description: >
+          On a push whose commit bumps `.release-please-manifest.json`, also file the manifest under
+          the release tag, `v<version>`. kasha's retention keeps the newest generation of every
+          (flake, branch, attr) group and a tag's group never gets a newer one, so consumers pinned
+          to that release keep hitting the cache.
+        type: boolean
+        required: false
+        default: false
     secrets:
       cache-signing-key:
         description: >
@@ -106,13 +171,16 @@ on:
       cache-s3-url:
         description: >
           S3 URL for `nix copy --to`. Empty builds without publishing, which is what a fork pull
-          request gets, since it receives no secrets.
+          request gets, since it receives no secrets. Not secret itself; pass it from `vars`.
         required: false
       aws-access-key-id:
         description: AWS access key ID for the S3 push.
         required: false
       aws-secret-access-key:
         description: AWS secret access key for the S3 push.
+        required: false
+      box-token:
+        description: Write token for `box-url`.
         required: false
 
 permissions:
@@ -129,11 +197,21 @@ jobs:
           extra-substituters: ${{ inputs.cache-url }}
           extra-trusted-public-keys: ${{ inputs.cache-public-key }}
 
+      - name: Instantiate checks
+        if: ${{ inputs.instantiate-checks }}
+        # One eval for all checks, forcing each drvPath: instantiates without building.
+        run: |
+          system=$(nix eval --raw --impure --expr builtins.currentSystem)
+          nix eval --json ".#checks.${system}" \
+            --apply 'builtins.mapAttrs (_: c: c.drvPath)' >/dev/null
+
       - name: Check flake
         if: ${{ inputs.check-flake }}
-        # --no-build: the build job builds every check on a runner that matches its system, so
-        # building here as well would be the same work on the wrong machine.
-        run: nix flake check --no-build
+        env:
+          ARGS: ${{ inputs.check-flake-args }}
+        run: |
+          # shellcheck disable=SC2086 # ARGS is a word list
+          nix flake check $ARGS
 
       - name: Verify formatting
         if: ${{ inputs.check-formatting }}
@@ -149,15 +227,37 @@ jobs:
 
       - uses: zebradil/nix-ci/.github/actions/setup-nix@v3.2.1 # x-release-please-version
 
+      - name: Resolve runner mapping
+        id: runners
+        env:
+          MAPPING: ${{ inputs.runner-mapping }}
+          SELF_HOSTED: ${{ inputs.self-hosted-runner-mapping }}
+          TRUSTED: >-
+            ${{ !github.event.pull_request
+                || github.event.pull_request.head.repo.full_name == github.repository }}
+        # discover takes the first pair that names a system, so the overrides go first.
+        run: |
+          mapping=$MAPPING
+          if [[ "$TRUSTED" == true ]]; then
+            mapping=$SELF_HOSTED$'\n'$MAPPING
+          fi
+          {
+            echo 'mapping<<EOF'
+            echo "$mapping"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
       - id: discover
         uses: zebradil/nix-ci/.github/actions/discover@v3.2.1 # x-release-please-version
         with:
           discovery-types: ${{ inputs.discovery-types }}
-          runner-mapping: ${{ inputs.runner-mapping }}
+          runner-mapping: ${{ steps.runners.outputs.mapping }}
           attr-filter: ${{ inputs.attr-filter }}
+          group-by-system: ${{ inputs.build-strategy == 'attr-set' }}
 
   build:
-    needs: [check, discover]
+    name: build (${{ matrix.attr }})
+    needs: discover
     if: ${{ needs.discover.outputs.has-targets == 'true' }}
     strategy:
       fail-fast: false
@@ -165,17 +265,129 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The parent commit, for the release check below.
+          fetch-depth: ${{ inputs.release-manifest && 2 || 1 }}
+
+      # Where this leg publishes, or nothing. A fork pull request has no secrets, so its URL comes
+      # out empty on its own; a self-hosted leg additionally publishes nothing from any pull request,
+      # which keeps the box token out of pull request jobs.
+      - name: Pick cache
+        id: cache
+        env:
+          RUNNER_LABEL: ${{ matrix.runner }}
+          SELF_HOSTED: ${{ inputs.self-hosted-runner-mapping }}
+          IS_PR: ${{ github.event.pull_request != null }}
+          BOX_URL: ${{ inputs.box-url }}
+          S3_URL: ${{ secrets.cache-s3-url }}
+          CACHE_URL: ${{ inputs.cache-url }}
+        run: |
+          self_hosted=false
+          for pair in $SELF_HOSTED; do
+            if [[ "${pair#*:}" == "$RUNNER_LABEL" ]]; then self_hosted=true; fi
+          done
+          url=$S3_URL box=false
+          if [[ "$self_hosted" == true ]]; then
+            url=
+            if [[ "$IS_PR" != true ]]; then
+              url=${BOX_URL:-$S3_URL}
+              if [[ -n "$BOX_URL" ]]; then box=true; fi
+            fi
+          fi
+          substituters=$CACHE_URL
+          if [[ "$box" == true ]]; then substituters="$substituters $BOX_URL"; fi
+          {
+            echo "url=$url"
+            echo "box=$box"
+            echo "substituters=$substituters"
+          } >> "$GITHUB_OUTPUT"
+
+      # release-please tags a release exactly when its merged release PR bumps the manifest, so the
+      # tag is read from that file rather than waited for: the release workflow pushes it
+      # concurrently with this run.
+      - name: Detect release commit
+        id: release
+        if: ${{ inputs.release-manifest && github.event_name == 'push' }}
+        run: |
+          if ! git diff --quiet HEAD^ HEAD -- .release-please-manifest.json; then
+            echo "tag=v$(jq -r '."."' .release-please-manifest.json)" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: zebradil/nix-ci/.github/actions/setup-nix@v3.2.1 # x-release-please-version
         with:
           extra-substituters: ${{ inputs.cache-url }}
           extra-trusted-public-keys: ${{ inputs.cache-public-key }}
-          signing-key: ${{ secrets.cache-signing-key }}
+          signing-key: ${{ steps.cache.outputs.url != '' && secrets.cache-signing-key || '' }}
 
-      - uses: zebradil/nix-ci/.github/actions/build@v3.2.1 # x-release-please-version
+      - id: build
+        uses: zebradil/nix-ci/.github/actions/build@v3.2.1 # x-release-please-version
         with:
           attr: ${{ matrix.attr }}
           strategy: ${{ inputs.build-strategy }}
-          cache-s3-url: ${{ secrets.cache-s3-url }}
+          cache-s3-url: ${{ steps.cache.outputs.url }}
+          cache-token: ${{ steps.cache.outputs.box == 'true' && secrets.box-token || '' }}
           aws-access-key-id: ${{ secrets.aws-access-key-id }}
           aws-secret-access-key: ${{ secrets.aws-secret-access-key }}
+          kasha-manifest: ${{ inputs.kasha-manifest-source != 'workspace' }}
+          kasha-attr: ${{ format(inputs.kasha-attr || '{0}', matrix.attr, matrix.system) }}
+          kasha-release-branch: ${{ steps.release.outputs.tag }}
+
+      # The rest is `kasha-manifest-source: workspace`: the same manifests the build action would
+      # publish, from the caller's own emit-manifest action.
+      - name: Check for pushed paths
+        id: pushed
+        # always(): a partially failed build still pushed what it finished. `kasha emit` rejects an
+        # empty closure, which is the normal outcome for a fully cached target.
+        if: >-
+          ${{ always() && inputs.kasha-manifest-source == 'workspace'
+              && steps.build.outputs.paths-file != '' }}
+        env:
+          PATHS_FILE: ${{ steps.build.outputs.paths-file }}
+        run: |
+          if [[ -s "$PATHS_FILE" ]]; then
+            echo "any=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish kasha manifest
+        if: ${{ always() && steps.pushed.outputs.any == 'true' }}
+        continue-on-error: true
+        uses: ./.github/actions/emit-manifest
+        with:
+          flake: ${{ github.event.repository.name }}
+          paths-file: ${{ steps.build.outputs.paths-file }}
+          attr: ${{ format(inputs.kasha-attr || '{0}', matrix.attr, matrix.system) }}
+          s3-url: ${{ steps.cache.outputs.url }}
+          kasha-token: ${{ steps.cache.outputs.box == 'true' && secrets.box-token || '' }}
+          extra-substituters: ${{ steps.cache.outputs.substituters }}
+          aws-access-key-id: ${{ secrets.aws-access-key-id }}
+          aws-secret-access-key: ${{ secrets.aws-secret-access-key }}
+
+      - name: Publish kasha manifest for the release tag
+        if: ${{ always() && steps.pushed.outputs.any == 'true' && steps.release.outputs.tag != '' }}
+        continue-on-error: true
+        uses: ./.github/actions/emit-manifest
+        with:
+          flake: ${{ github.event.repository.name }}
+          paths-file: ${{ steps.build.outputs.paths-file }}
+          attr: ${{ format(inputs.kasha-attr || '{0}', matrix.attr, matrix.system) }}
+          branch: ${{ steps.release.outputs.tag }}
+          s3-url: ${{ steps.cache.outputs.url }}
+          kasha-token: ${{ steps.cache.outputs.box == 'true' && secrets.box-token || '' }}
+          extra-substituters: ${{ steps.cache.outputs.substituters }}
+          aws-access-key-id: ${{ secrets.aws-access-key-id }}
+          aws-secret-access-key: ${{ secrets.aws-secret-access-key }}
+
+  result:
+    needs: [check, discover, build]
+    if: ${{ always() }}
+    runs-on: ${{ inputs.check-runner }}
+    steps:
+      - name: Verify CI result
+        # build is 'skipped' when discovery found nothing to build — still a pass.
+        env:
+          RESULTS: ${{ needs.check.result }} ${{ needs.discover.result }} ${{ needs.build.result }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            [[ "$r" == "success" || "$r" == "skipped" ]] || exit 1
+          done
