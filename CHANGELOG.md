@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.0.1](https://github.com/Zebradil/nix-ci/compare/v4.0.0...v4.0.1) (2026-11-29)
+
+
+### Fixes
+
+* **build:** push a single derivation under attr-set, and fail on eval errors ([#43](https://github.com/Zebradil/nix-ci/issues/43)) ([e8cc7e1](https://github.com/Zebradil/nix-ci/commit/e8cc7e16f228d3d237f6aff242168496ba06008e))
+
 ## [4.0.0](https://github.com/Zebradil/nix-ci/compare/v3.2.1...v4.0.0) (2026-11-29)
 
 
