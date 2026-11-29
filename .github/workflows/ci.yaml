@@ -137,6 +137,13 @@ on:
         type: string
         required: false
         default: ubuntu-latest
+      self-hosted-check-runner:
+        description: >
+          Runner label that replaces `check-runner` on trusted runs: anything but a pull request
+          from a fork, as with `self-hosted-runner-mapping`. Empty always uses `check-runner`.
+        type: string
+        required: false
+        default: ''
       kasha-attr:
         description: >
           Retention group the kasha manifest is filed under, as a `format()` string: `{0}` is the
@@ -188,7 +195,11 @@ permissions:
 
 jobs:
   check:
-    runs-on: ${{ inputs.check-runner }}
+    runs-on: >-
+      ${{ inputs.self-hosted-check-runner != ''
+          && (!github.event.pull_request
+              || github.event.pull_request.head.repo.full_name == github.repository)
+          && inputs.self-hosted-check-runner || inputs.check-runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -218,7 +229,11 @@ jobs:
         run: nix fmt -- --check
 
   discover:
-    runs-on: ${{ inputs.check-runner }}
+    runs-on: >-
+      ${{ inputs.self-hosted-check-runner != ''
+          && (!github.event.pull_request
+              || github.event.pull_request.head.repo.full_name == github.repository)
+          && inputs.self-hosted-check-runner || inputs.check-runner }}
     outputs:
       matrix: ${{ steps.discover.outputs.matrix }}
       has-targets: ${{ steps.discover.outputs.has-targets }}
@@ -380,7 +395,11 @@ jobs:
   result:
     needs: [check, discover, build]
     if: ${{ always() }}
-    runs-on: ${{ inputs.check-runner }}
+    runs-on: >-
+      ${{ inputs.self-hosted-check-runner != ''
+          && (!github.event.pull_request
+              || github.event.pull_request.head.repo.full_name == github.repository)
+          && inputs.self-hosted-check-runner || inputs.check-runner }}
     steps:
       - name: Verify CI result
         # build is 'skipped' when discovery found nothing to build — still a pass.
