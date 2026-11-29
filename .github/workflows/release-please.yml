@@ -1,0 +1,41 @@
+name: Release
+
+# release-please maintains a release PR from Conventional Commits; merging it tags an exact semver
+# release. There is no floating major tag: consumers pin a full version, and Renovate resolves it
+# to a commit SHA in their repositories. A moving tag would silently change what a pinned workflow
+# runs, which is precisely what pinning is for.
+#
+# The token comes from octo-sts (policy `nix-ci-release` in Zebradil/.github), not GITHUB_TOKEN,
+# for two reasons. The release PR bumps the version markers in the reusable workflows, and GitHub
+# refuses changes under .github/workflows without the workflows permission, which GITHUB_TOKEN
+# never has. And a GITHUB_TOKEN-created PR fires no `pull_request` events, so Lint would never run
+# on it. The policy admits only this file on main, so its name is load-bearing.
+
+on:
+  push:
+    branches: [main]
+  # release-please only compares an open release PR's title and body, so it will not pick up a
+  # config change on its own. Closing the PR and dispatching this rebuilds it.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Exchange OIDC token for GitHub token
+        uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
+        id: sts
+        with:
+          domain: sts.zebradil.dev
+          scope: ${{ github.repository_owner }}
+          identity: nix-ci-release
+
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ steps.sts.outputs.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
