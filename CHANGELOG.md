@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.4.1](https://github.com/Zebradil/nix-ci/compare/v4.4.0...v4.4.1) (2026-11-29)
+
+
+### Fixes
+
+* substitute from the kasha box on self-hosted runners ([56f3db6](https://github.com/Zebradil/nix-ci/commit/56f3db60c5d00afd8451ecf2068d3d6b18ef5a5d))
+
 ## [4.4.0](https://github.com/Zebradil/nix-ci/compare/v4.3.0...v4.4.0) (2026-11-29)
 
 
