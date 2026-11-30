@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.4.2](https://github.com/Zebradil/nix-ci/compare/v4.4.1...v4.4.2) (2026-11-30)
+
+
+### Fixes
+
+* **build:** keep attr-set results in the remote store ([#52](https://github.com/Zebradil/nix-ci/issues/52)) ([1cf8e4b](https://github.com/Zebradil/nix-ci/commit/1cf8e4bfcdbca6abc1d9ddabb1ebc0d1eb88f996))
+
 ## [4.4.1](https://github.com/Zebradil/nix-ci/compare/v4.4.0...v4.4.1) (2026-11-29)
 
 
