@@ -234,8 +234,10 @@ runs:
         args=(--flake ".#${ATTR}" --skip-cached --no-nom)
         if [[ -n "$MAX_JOBS" ]]; then args+=(--max-jobs "$MAX_JOBS"); fi
         # --store, not --remote: --remote needs a shell on the builder, which a store-only SSH
-        # user (forced `nix-daemon --stdio`) does not give.
-        if [[ -n "${NIX_CI_STORE:-}" ]]; then args+=(--store "$NIX_CI_STORE"); fi
+        # user (forced `nix-daemon --stdio`) does not give. --no-download keeps the results in that
+        # store: every later step reads them there, and copying each closure back (toolchains,
+        # compilers) into the runner's own store only costs time, disk and memory.
+        if [[ -n "${NIX_CI_STORE:-}" ]]; then args+=(--store "$NIX_CI_STORE" --no-download); fi
         # A runner image that ships nix-fast-build saves fetching nixpkgs for it on every job.
         if command -v nix-fast-build >/dev/null; then
           nix-fast-build "${args[@]}"
