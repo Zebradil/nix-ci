@@ -283,8 +283,11 @@ runs:
           fi
 
           echo "::group::Package diff: $target"
-          diff_result=$(package_diff "$old_path" "$new_path") \
-            || echo "::warning::nix store diff-closures failed for ${target}."
+          diff_ok=true
+          diff_result=$(package_diff "$old_path" "$new_path") || {
+            diff_ok=false
+            echo "::warning::nix store diff-closures failed for ${target}."
+          }
           echo "$diff_result"
           echo "::endgroup::"
 
@@ -292,6 +295,10 @@ runs:
           printf '%s\t\n' "$target" >> "$diff_lines"
           if [[ -n "$diff_result" ]]; then
             printf '%s\n' "$diff_result" | awk -v t="$target" '{ print t "\t" $0 }' >> "$diff_lines"
+          elif $diff_ok; then
+            # diff-closures hides small size-only changes, so a rebuild with no version bump
+            # prints nothing; say so rather than leave the target out of the body.
+            unchanged_output+=$'\n\n<details>\n<summary><code>'"$target"$'</code> — store path changed, no version or size changes</summary>\n\n`'"$old_path"$'` → `'"$new_path"$'`\n</details>'
           fi
         done < "$RUNNER_TEMP/diff-targets.txt"
 
