@@ -290,6 +290,10 @@ content-addressed recipes and sources are uploaded to it. The store must build f
 system, since `uncached-leaves` filters derivations by it. Pushes are signed as described under
 [Signing](#signing).
 
+`setup-nix` turns on the build sandbox (`sandbox = true`), also on macOS, where Nix leaves it off,
+so darwin builds are as pure as Linux ones. A build that needs `__noChroot` passes
+`extra-conf: sandbox = relaxed`.
+
 A runner image that ships Nix keeps it: `setup-nix` writes its settings to a job-scoped file that it
 lists first in `NIX_USER_CONF_FILES`, so the runner's own configuration still applies. To push to
 a kasha box rather than S3, pass its `https://` URL as `cache-s3-url` and its write token as
