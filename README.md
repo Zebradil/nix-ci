@@ -170,7 +170,10 @@ workflow takes its token permissions from the calling job, which must grant `con
 
 `diff-targets` are built before and after the update so the PR body can carry a
 `nix store diff-closures` diff of what actually changed. Targets whose system does not match the
-runner are skipped. diff-closures rather than nvd or dix: it reads closures through the store API,
+runner are skipped. A target that fails to build after the update fails the job before any PR is
+opened or updated; the builds that did succeed are still pushed. Pick targets your CI already
+builds on `main` — usually its checks — so the pre-update build is a cache hit and the post-update
+build is the one the update PR's CI would otherwise repeat. diff-closures rather than nvd or dix: it reads closures through the store API,
 so it works in a [remote store](#remote-store), where those tools look for the roots on the local
 filesystem and find nothing.
 

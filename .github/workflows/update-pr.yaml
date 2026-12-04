@@ -52,8 +52,9 @@ on:
         description: >
           Newline-separated flake attributes to build before and after the update, so the PR body
           can carry a package diff of what the update really changes. Targets whose system
-          does not match the runner are skipped with a notice. Leave empty to skip the diff, which
-          also skips the cache push — there is nothing built to push.
+          does not match the runner are skipped with a notice. A target that fails to build after
+          the update fails the job, and no PR is opened. Leave empty to skip the diff, which also
+          skips the cache push and the build gate — there is nothing built to push.
         type: string
         required: false
         default: ''
