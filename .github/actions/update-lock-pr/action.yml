@@ -4,7 +4,11 @@ description: >
   pull request targeting the repository's default branch. When `diff-targets` is set, it also builds
   each target before and after the update, attaches a `nix store diff-closures` package diff to the
   PR body as a table merged across targets, and — when `cache-s3-url` is set — pushes the resulting
-  post-update paths to a binary cache.
+  post-update paths to a binary cache (when its credentials are set too). A diff target for the
+  runner's system that fails to build after the update fails the job before any PR is opened or
+  updated, so an update PR names a flake.lock in which every such target builds; a target that fails
+  only before the update is listed in the PR body instead. Targets for other systems are skipped,
+  not gated.
 
   If flake.lock is already up to date and an open update PR exists from `branch-name`, that PR is
   closed instead.
@@ -207,8 +211,7 @@ runs:
           echo "::group::Building pre-update: $target"
           # --keep-going and tolerate failure so one broken target does not
           # abort the loop; other targets still get built and diffed.
-          if nix build "${store[@]}" --keep-going ".#${target}" --no-link; then
-            path=$(nix path-info "${store[@]}" ".#${target}")
+          if path=$(nix build "${store[@]}" --keep-going ".#${target}" --no-link --print-out-paths); then
             printf '%s=%s\n' "$target" "$path" >> "$RUNNER_TEMP/pre-update-paths.txt"
             echo "Pre-update store path: $path"
           else
@@ -221,7 +224,7 @@ runs:
         # Restore the updated flake.lock for subsequent steps.
         cp "$RUNNER_TEMP/new-flake.lock" flake.lock
 
-    - name: Generate package diff
+    - name: Build post-update targets and diff
       if: ${{ steps.check.outputs.has_changes == 'true' && inputs.diff-targets != '' }}
       shell: bash
       run: |
@@ -255,27 +258,29 @@ runs:
           done < "$pre_paths_file"
         }
 
+        post_failed=false
+        : > "$RUNNER_TEMP/post-update-outputs.txt"
         while IFS= read -r target; do
           [[ -z "$target" ]] && continue
 
-          old_path=$(pre_update_path "$target")
-          if [[ -z "$old_path" ]]; then
-            echo "Skipping $target — pre-update build was not available"
-            continue
-          fi
-
+          # Built even without a pre-update path: the updated flake must build for a PR to open.
           echo "::group::Building post-update: $target"
-          # --keep-going and tolerate failure so a single broken target does
-          # not abort the loop. Whatever built still gets pushed below.
-          if ! nix build "${store[@]}" --keep-going ".#${target}" --no-link; then
+          # --keep-going and no early exit, so every broken target is reported in one run and
+          # whatever did build still gets pushed below.
+          if ! new_path=$(nix build "${store[@]}" --keep-going ".#${target}" --no-link --print-out-paths); then
             echo "::endgroup::"
-            echo "::warning::Post-update build failed for ${target}; skipping its diff."
-            printf -- '- `%s` — post-update build failed\n' "$target" >> "$RUNNER_TEMP/build-failures.txt"
+            echo "::error::Post-update build failed for ${target}."
+            post_failed=true
             continue
           fi
           echo "::endgroup::"
+          printf '%s\n' "$new_path" >> "$RUNNER_TEMP/post-update-outputs.txt"
 
-          new_path=$(nix path-info "${store[@]}" ".#${target}")
+          old_path=$(pre_update_path "$target")
+          if [[ -z "$old_path" ]]; then
+            echo "Skipping the diff of $target — pre-update build was not available"
+            continue
+          fi
 
           if [[ "$old_path" == "$new_path" ]]; then
             target_notes+=$'\n\n<details>\n<summary><code>'"$target"$'</code> — no change</summary>\n\nStore path unchanged: `'"$new_path"$'`\n</details>'
@@ -320,6 +325,13 @@ runs:
           printf '%s\n' "$diff_output" > "$RUNNER_TEMP/package-diff.md"
         fi
 
+        # Failing here skips the PR steps, which run only on success; the always() steps below still
+        # push what built. An open update PR is left alone: its own flake.lock built when it was made.
+        if [[ "$post_failed" == true ]]; then
+          echo "::error::The updated flake.lock does not build; no PR is opened or updated."
+          exit 1
+        fi
+
     - name: Collect post-update store paths
       id: post-paths
       # always(): collect even when a build step failed, so successfully built
@@ -354,6 +366,14 @@ runs:
           comm -23 "$RUNNER_TEMP/candidates.txt" "$RUNNER_TEMP/invalid.txt" \
             >> "$RUNNER_TEMP/post-update-paths.txt"
         done < "$RUNNER_TEMP/diff-targets.txt"
+        # The .drv query above finds nothing when the build store lacks the .drv: a target
+        # substituted whole never has its recipe copied there. The built outputs are valid in that
+        # store either way, so their runtime closures are always published.
+        if [[ -s "$RUNNER_TEMP/post-update-outputs.txt" ]]; then
+          xargs "${nix_store[@]}" --query --requisites < "$RUNNER_TEMP/post-update-outputs.txt" \
+            >> "$RUNNER_TEMP/post-update-paths.txt" \
+            || echo "::warning::Could not query the closures of the post-update outputs."
+        fi
         sort -u "$RUNNER_TEMP/post-update-paths.txt" -o "$RUNNER_TEMP/post-update-paths.txt"
         if [[ -s "$RUNNER_TEMP/post-update-paths.txt" ]]; then
           # A file (not inline) so large closures don't overflow the step env,
@@ -366,6 +386,9 @@ runs:
 
     - name: Push post-update builds to cache
       id: push
+      # Best-effort: a broken cache must not block the update PR. The manifest below checks
+      # `outcome`, which stays 'failure' under continue-on-error, so it still skips.
+      continue-on-error: true
       if: >-
         ${{ always() && steps.post-paths.outputs.has_paths == 'true' && inputs.cache-s3-url != ''
             && (inputs.cache-token != '' || (inputs.aws-access-key-id != '' && inputs.aws-secret-access-key != '')) }}
@@ -429,7 +452,7 @@ runs:
           printf $'Automated `nix flake update` run.\n\n'
           if [[ -s "$RUNNER_TEMP/build-failures.txt" ]]; then
             printf "> [!WARNING]  \n"
-            printf "> Some diff targets failed to build and are missing from the package diff:\n>\n"
+            printf "> Some diff targets failed to build before the update and are missing from the package diff:\n>\n"
             sed 's/^/> /' "$RUNNER_TEMP/build-failures.txt"
             printf ">\n> See the workflow run logs for the build output.\n\n"
           fi
