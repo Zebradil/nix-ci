@@ -1,5 +1,21 @@
 # Changelog
 
+## [5.0.0](https://github.com/Zebradil/nix-ci/compare/v4.4.2...v5.0.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* **update-lock-pr:** open no PR when the updated flake fails to build ([#57](https://github.com/Zebradil/nix-ci/issues/57))
+
+### Features
+
+* **update-lock-pr:** open no PR when the updated flake fails to build ([#57](https://github.com/Zebradil/nix-ci/issues/57)) ([bf74d55](https://github.com/Zebradil/nix-ci/commit/bf74d55e8d6bcc17d538e579bd233f8e290bc24d))
+
+
+### Fixes
+
+* **update-lock-pr:** note a target whose closure diff is empty ([#58](https://github.com/Zebradil/nix-ci/issues/58)) ([308cf59](https://github.com/Zebradil/nix-ci/commit/308cf59565b97da89683a1a0779604f60036dea6))
+
 ## [4.4.2](https://github.com/Zebradil/nix-ci/compare/v4.4.1...v4.4.2) (2026-11-30)
 
 
