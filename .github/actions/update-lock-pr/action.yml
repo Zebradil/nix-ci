@@ -379,7 +379,7 @@ runs:
       # Best-effort: a broken cache must not block the update PR.
       if: ${{ always() && steps.push.outcome == 'success' }}
       continue-on-error: true
-      uses: zebradil/kasha/.github/actions/emit-manifest@e3db0a44ea3b932f99ad149952f3d7cce73d683e # v0.21.0
+      uses: zebradil/kasha/.github/actions/emit-manifest@6b6061f37d9e5f178ed53d9c0f755f84c7284778 # v0.21.2
       with:
         flake: ${{ inputs.kasha-flake }}
         paths-file: ${{ steps.post-paths.outputs.path-file }}
