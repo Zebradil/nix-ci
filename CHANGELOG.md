@@ -1,5 +1,16 @@
 # Changelog
 
+## [6.0.0](https://github.com/Zebradil/nix-ci/compare/v5.0.0...v6.0.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* **setup-nix:** darwin builds that rely on the missing sandbox (`__noChroot`, system tools outside the store, network access) now fail. Pass `extra-conf: sandbox = relaxed` to allow `__noChroot` derivations.
+
+### Features
+
+* **setup-nix:** build in the Nix sandbox on macOS too ([f9adccd](https://github.com/Zebradil/nix-ci/commit/f9adccda461c7084f81dcbcba6a4ecc5f0993f13))
+
 ## [5.0.0](https://github.com/Zebradil/nix-ci/compare/v4.4.2...v5.0.0) (2026-12-04)
 
 
