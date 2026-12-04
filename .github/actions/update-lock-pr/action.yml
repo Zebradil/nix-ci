@@ -4,9 +4,11 @@ description: >
   pull request targeting the repository's default branch. When `diff-targets` is set, it also builds
   each target before and after the update, attaches a `nix store diff-closures` package diff to the
   PR body as a table merged across targets, and — when `cache-s3-url` is set — pushes the resulting
-  post-update paths to a binary cache. A diff target that fails to build after the update fails the
-  job before any PR is opened or updated, so an update PR always names a flake.lock that builds; a
-  target that fails only before the update is listed in the PR body instead.
+  post-update paths to a binary cache (when its credentials are set too). A diff target for the
+  runner's system that fails to build after the update fails the job before any PR is opened or
+  updated, so an update PR names a flake.lock in which every such target builds; a target that fails
+  only before the update is listed in the PR body instead. Targets for other systems are skipped,
+  not gated.
 
   If flake.lock is already up to date and an open update PR exists from `branch-name`, that PR is
   closed instead.
@@ -257,6 +259,7 @@ runs:
         }
 
         post_failed=false
+        : > "$RUNNER_TEMP/post-update-outputs.txt"
         while IFS= read -r target; do
           [[ -z "$target" ]] && continue
 
@@ -271,6 +274,7 @@ runs:
             continue
           fi
           echo "::endgroup::"
+          printf '%s\n' "$new_path" >> "$RUNNER_TEMP/post-update-outputs.txt"
 
           old_path=$(pre_update_path "$target")
           if [[ -z "$old_path" ]]; then
@@ -354,6 +358,14 @@ runs:
           comm -23 "$RUNNER_TEMP/candidates.txt" "$RUNNER_TEMP/invalid.txt" \
             >> "$RUNNER_TEMP/post-update-paths.txt"
         done < "$RUNNER_TEMP/diff-targets.txt"
+        # The .drv query above finds nothing when the build store lacks the .drv: a target
+        # substituted whole never has its recipe copied there. The built outputs are valid in that
+        # store either way, so their runtime closures are always published.
+        if [[ -s "$RUNNER_TEMP/post-update-outputs.txt" ]]; then
+          xargs "${nix_store[@]}" --query --requisites < "$RUNNER_TEMP/post-update-outputs.txt" \
+            >> "$RUNNER_TEMP/post-update-paths.txt" \
+            || echo "::warning::Could not query the closures of the post-update outputs."
+        fi
         sort -u "$RUNNER_TEMP/post-update-paths.txt" -o "$RUNNER_TEMP/post-update-paths.txt"
         if [[ -s "$RUNNER_TEMP/post-update-paths.txt" ]]; then
           # A file (not inline) so large closures don't overflow the step env,
@@ -366,6 +378,9 @@ runs:
 
     - name: Push post-update builds to cache
       id: push
+      # Best-effort: a broken cache must not block the update PR. The manifest below checks
+      # `outcome`, which stays 'failure' under continue-on-error, so it still skips.
+      continue-on-error: true
       if: >-
         ${{ always() && steps.post-paths.outputs.has_paths == 'true' && inputs.cache-s3-url != ''
             && (inputs.cache-token != '' || (inputs.aws-access-key-id != '' && inputs.aws-secret-access-key != '')) }}
