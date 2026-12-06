@@ -188,6 +188,7 @@ particular, when you need to do something with the pushed closure that the wrapp
 | `setup-nix` | Install Nix (or reuse one the runner image ships), add substituters, restore the two build caches, and register the signing key so builds sign themselves. |
 | `discover` | Enumerate flake outputs into a build matrix. |
 | `build` | Build one target, push it, publish its kasha manifest, and write a job summary of what was downloaded and built. Exposes `paths-file`. |
+| `eval-memory` | Put `eval-memory.sh` on `PATH`: `run <label> -- <command>` records a command's peak resident memory, `report` summarises the peaks against the job's memory limit. |
 | `update-lock-pr` | Update `flake.lock`, diff, push the post-update builds with their kasha manifest, and open or update the PR. Exposes `paths-file`, `gen`, `branch`. |
 
 Call `setup-nix` at job level before the others. None of these actions installs Nix itself, because
@@ -243,12 +244,12 @@ from the structured log that `setup-nix` turns on with nix.conf's `json-log-path
 writes it, so it costs no extra requests and covers every substitution and build in the job,
 nix-fast-build's included. A job that set Nix up some other way gets no summary.
 
-`check` ends with the evaluator heap of `Instantiate checks` and `Check flake` (from
-`NIX_SHOW_STATS`). Each evaluates in one process that keeps every output it forced, so the heap
-grows with the flake: a NixOS configuration repository adds every host to it. In a container the
-summary adds the heap's share of the job's memory limit (the cgroup's `memory.max`) and warns at
-75%, since the process peaks about 15% above its heap. An OOM kill takes the runner down with no
-log, so raise the limit when the warning shows up.
+`check` ends with the peak resident memory of `Instantiate checks` and `Check flake`, sampled
+from `/proc` by the `eval-memory` action (Linux runners only). Each evaluates in one process that
+keeps every output it forced, so the peak grows with the flake: a NixOS configuration repository
+adds every host to it. Where the job's cgroup has a memory limit, the summary shows each peak's
+share of it and warns at 80%. An OOM kill takes the runner down with no log, so raise the limit
+when the warning shows up.
 
 ## Compression
 
