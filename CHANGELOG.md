@@ -1,5 +1,13 @@
 # Changelog
 
+## [6.1.0](https://github.com/Zebradil/nix-ci/compare/v6.0.0...v6.1.0) (2026-12-06)
+
+
+### Features
+
+* **build:** realize matching toplevels for hosts that pull them ([#62](https://github.com/Zebradil/nix-ci/issues/62)) ([b6fa145](https://github.com/Zebradil/nix-ci/commit/b6fa14509a1502377e21886c118b4a445b25f889))
+* **ci:** report evaluation memory of the check job ([#64](https://github.com/Zebradil/nix-ci/issues/64)) ([a3434cf](https://github.com/Zebradil/nix-ci/commit/a3434cff23e65aaab330f1a10b7563467bc9691a))
+
 ## [6.0.0](https://github.com/Zebradil/nix-ci/compare/v5.0.0...v6.0.0) (2026-12-04)
 
 
