@@ -223,7 +223,8 @@ jobs:
         # One eval for all checks, forcing each drvPath: instantiates without building.
         run: |
           system=$(nix eval --raw --impure --expr builtins.currentSystem)
-          nix eval --json ".#checks.${system}" \
+          NIX_SHOW_STATS=1 NIX_SHOW_STATS_PATH="$RUNNER_TEMP/eval-stats-instantiate.json" \
+            nix eval --json ".#checks.${system}" \
             --apply 'builtins.mapAttrs (_: c: c.drvPath)' >/dev/null
 
       - name: Check flake
@@ -232,11 +233,54 @@ jobs:
           ARGS: ${{ inputs.check-flake-args }}
         run: |
           # shellcheck disable=SC2086 # ARGS is a word list
-          nix flake check $ARGS
+          NIX_SHOW_STATS=1 NIX_SHOW_STATS_PATH="$RUNNER_TEMP/eval-stats-flake-check.json" \
+            nix flake check $ARGS
 
       - name: Verify formatting
         if: ${{ inputs.check-formatting }}
         run: nix fmt -- --check
+
+      - name: Report evaluation memory
+        # Each step evaluates in one process that keeps every output it forced, so its memory grows
+        # with the flake. Reporting it against the job's limit shows that growth before an OOM kill
+        # takes the runner down, which leaves no log. Not reached when the runner is killed.
+        if: ${{ !cancelled() }}
+        # A report: a runner without jq must not fail the check.
+        continue-on-error: true
+        run: |
+          # A container sees its own cgroup; a VM's root cgroup has no memory.max.
+          limit=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || true)
+          [[ $limit =~ ^[0-9]+$ ]] || limit=
+          gib() { awk -v b="$1" 'BEGIN { printf "%.2f GiB", b / 2^30 }'; }
+          rows=()
+          for step in "instantiate:Instantiate checks" "flake-check:Check flake"; do
+            file="$RUNNER_TEMP/eval-stats-${step%%:*}.json"
+            [[ -s $file ]] || continue
+            heap=$(jq '.gc.heapSize' "$file")
+            if [[ -n $limit ]]; then
+              pct=$(( heap * 100 / limit ))
+              rows+=("| ${step#*:} | $(gib "$heap") | ${pct}% |")
+              # The heap is the evaluator's GC heap; the process peaks about 15% above it.
+              if (( pct >= 75 )); then
+                echo "::warning title=Evaluation memory::${step#*:}: evaluator heap $(gib "$heap"), ${pct}% of the job's $(gib "$limit") memory limit. Raise the runner's limit before it OOM-kills the job."
+              fi
+            else
+              rows+=("| ${step#*:} | $(gib "$heap") |")
+            fi
+          done
+          (( ${#rows[@]} )) || exit 0
+          {
+            echo "### Evaluation memory"
+            echo
+            if [[ -n $limit ]]; then
+              echo "| Step | Evaluator heap | Share of the $(gib "$limit") memory limit |"
+              echo "| --- | ---: | ---: |"
+            else
+              echo "| Step | Evaluator heap |"
+              echo "| --- | ---: |"
+            fi
+            printf '%s\n' "${rows[@]}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   discover:
     runs-on: >-

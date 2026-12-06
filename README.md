@@ -243,6 +243,13 @@ from the structured log that `setup-nix` turns on with nix.conf's `json-log-path
 writes it, so it costs no extra requests and covers every substitution and build in the job,
 nix-fast-build's included. A job that set Nix up some other way gets no summary.
 
+`check` ends with the evaluator heap of `Instantiate checks` and `Check flake` (from
+`NIX_SHOW_STATS`). Each evaluates in one process that keeps every output it forced, so the heap
+grows with the flake: a NixOS configuration repository adds every host to it. In a container the
+summary adds the heap's share of the job's memory limit (the cgroup's `memory.max`) and warns at
+75%, since the process peaks about 15% above its heap. An OOM kill takes the runner down with no
+log, so raise the limit when the warning shows up.
+
 ## Compression
 
 `build` and `update-lock-pr` publish with `compression=zstd&compression-level=6`, appended to
