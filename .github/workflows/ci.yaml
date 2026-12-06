@@ -218,12 +218,14 @@ jobs:
           extra-substituters: ${{ inputs.cache-url }}
           extra-trusted-public-keys: ${{ inputs.cache-public-key }}
 
+      - uses: zebradil/nix-ci/.github/actions/eval-memory@v6.0.0 # x-release-please-version
+
       - name: Instantiate checks
         if: ${{ inputs.instantiate-checks }}
         # One eval for all checks, forcing each drvPath: instantiates without building.
         run: |
           system=$(nix eval --raw --impure --expr builtins.currentSystem)
-          nix eval --json ".#checks.${system}" \
+          eval-memory.sh run "Instantiate checks" -- nix eval --json ".#checks.${system}" \
             --apply 'builtins.mapAttrs (_: c: c.drvPath)' >/dev/null
 
       - name: Check flake
@@ -232,11 +234,17 @@ jobs:
           ARGS: ${{ inputs.check-flake-args }}
         run: |
           # shellcheck disable=SC2086 # ARGS is a word list
-          nix flake check $ARGS
+          eval-memory.sh run "Check flake" -- nix flake check $ARGS
 
       - name: Verify formatting
         if: ${{ inputs.check-formatting }}
         run: nix fmt -- --check
+
+      - name: Report evaluation memory
+        if: ${{ !cancelled() }}
+        # A report: it must not fail the check.
+        continue-on-error: true
+        run: eval-memory.sh report
 
   discover:
     runs-on: >-

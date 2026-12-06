@@ -1,0 +1,15 @@
+name: Evaluation memory
+description: >
+  Put eval-memory.sh on PATH for the rest of the job. `eval-memory.sh run <label> -- <command>` runs
+  an evaluation and records its peak resident memory; `eval-memory.sh report` writes those peaks to
+  the job summary against the job's memory limit and warns at 80%.
+
+  A step that evaluates a whole flake keeps every output it forced, so its memory grows with the
+  flake. Past a runner's memory limit the OOM kill takes the runner down too, and the job ends with
+  only "runner lost communication"; the report shows the growth first.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: echo "$GITHUB_ACTION_PATH" >> "$GITHUB_PATH"

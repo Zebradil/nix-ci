@@ -2,7 +2,7 @@ name: actionlint probe
 
 # This workflow exists to be linted, not to be run. actionlint only checks workflow files, so a
 # composite action's `run:` blocks are invisible to it — and shellcheck with them — unless some
-# workflow references the action by a local path. Referencing all four here gives them the same
+# workflow references the action by a local path. Referencing all of them here gives them the same
 # coverage the real workflows get. Nothing calls it; `workflow_dispatch` keeps it callable by hand
 # if the resolution ever needs debugging.
 
@@ -23,6 +23,8 @@ jobs:
           attr: checks.x86_64-linux.default
           strategy: uncached-leaves
           cache-s3-url: s3://x
+      - id: m
+        uses: ./.github/actions/eval-memory
       - id: u
         uses: ./.github/actions/update-lock-pr
         with:
