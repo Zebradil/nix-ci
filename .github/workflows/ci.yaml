@@ -84,6 +84,15 @@ on:
         type: string
         required: false
         default: attr-set
+      realize-filter:
+        description: >
+          `uncached-leaves` only: a bash regex over the built attribute; matching toplevels are also
+          realized and published on legs that push, for hosts that pull their system from the cache
+          (see the `build` action's `realize-filter`). Match only attrs routed to a self-hosted
+          runner whose store holds the closure.
+        type: string
+        required: false
+        default: ''
       check-flake:
         description: >
           Run `nix flake check`. Worth keeping even when the build job covers `checks`: it is the
@@ -340,6 +349,7 @@ jobs:
         with:
           attr: ${{ matrix.attr }}
           strategy: ${{ inputs.build-strategy }}
+          realize-filter: ${{ inputs.realize-filter }}
           cache-s3-url: ${{ steps.cache.outputs.url }}
           cache-token: ${{ steps.cache.outputs.box == 'true' && secrets.box-token || '' }}
           aws-access-key-id: ${{ secrets.aws-access-key-id }}

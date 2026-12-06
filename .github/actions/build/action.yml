@@ -19,6 +19,9 @@ description: >
   store, and the push holds exactly the built leaves' output closures plus that recipe closure, so
   a warm or shared store changes neither what is built nor what is published.
 
+  The exception is `realize-filter`: a host that pulls its system unattended cannot assemble the
+  toplevel without building, so matching attrs are realized after their leaves, on legs that push.
+
   nix-fast-build cannot express the second shape: its `--select` runs before any store lookup, and
   every one of its build paths ends in realizing the toplevel derivation. Its uploader also
   converts `.drv` paths to outputs, so it can never publish a recipe.
@@ -55,6 +58,16 @@ inputs:
     description: '`attr-set` or `uncached-leaves`. See the action description for which to use.'
     required: false
     default: attr-set
+  realize-filter:
+    description: >
+      strategy=uncached-leaves: a bash regex; when `attr` matches and this leg pushes
+      (`cache-s3-url` set), the toplevel itself is built too and its output closure published, for
+      a host that pulls its system from the cache instead of assembling it (unattended pull
+      upgrades). That realizes the whole closure in the build store, so route such attrs to a
+      runner whose store already holds it, like a remote `NIX_CI_STORE`, never to a hosted runner.
+      Empty realizes nothing.
+    required: false
+    default: ''
   max-jobs:
     description: Parallel build jobs. Empty leaves the Nix default alone.
     required: false
@@ -136,12 +149,18 @@ runs:
       env:
         ATTR: ${{ inputs.attr }}
         MAX_JOBS: ${{ inputs.max-jobs }}
+        REALIZE_FILTER: ${{ inputs.realize-filter }}
+        CACHE_URL: ${{ inputs.cache-s3-url }}
       run: |
         set -euo pipefail
         drvs=$("$GITHUB_ACTION_PATH/build-set.sh" "$ATTR")
         # The push publishes what these produce, so it reads the same list.
         printf '%s\n' "$drvs" > "$RUNNER_TEMP/leaves.txt"
-        if [[ -z "$drvs" ]]; then
+        realize=false
+        if [[ -n "$REALIZE_FILTER" && -n "$CACHE_URL" && "$ATTR" =~ $REALIZE_FILTER ]]; then
+          realize=true
+        fi
+        if [[ -z "$drvs" ]] && [[ "$realize" != true ]]; then
           echo "Nothing uncached to build for ${ATTR}."
           exit 0
         fi
@@ -156,7 +175,15 @@ runs:
         args=(build --keep-going --no-link)
         if [[ -n "$MAX_JOBS" ]]; then args+=(--max-jobs "$MAX_JOBS"); fi
         if [[ -n "${NIX_CI_STORE:-}" ]]; then args+=(--store "$NIX_CI_STORE" --eval-store auto); fi
-        nix "${args[@]}" "${targets[@]}"
+        if ((${#targets[@]})); then nix "${args[@]}" "${targets[@]}"; fi
+        if [[ "$realize" == true ]]; then
+          # After the leaves, so a failed leaf fails the job before any assembly. Listed as a
+          # leaf, the toplevel's output closure joins what the next step publishes.
+          top=$(nix path-info --derivation ".#${ATTR}")
+          echo "Realizing ${ATTR} for hosts that pull it."
+          nix "${args[@]}" "${top}^*"
+          echo "$top" >> "$RUNNER_TEMP/leaves.txt"
+        fi
 
     - name: Resolve built store paths
       id: paths
