@@ -331,7 +331,7 @@ runs:
       # manifest too. Best-effort like the push: a broken cache must slow CI down, never fail it.
       if: ${{ always() && steps.pushed.outputs.any == 'true' }}
       continue-on-error: true
-      uses: zebradil/kasha/.github/actions/emit-manifest@54c0ae1c946e6d69e1d63ee254a75433efd53d34 # v0.22.0
+      uses: zebradil/kasha/.github/actions/emit-manifest@1379e6008af800f7308d4d6b5e6274e460831278 # v0.23.0
       with:
         flake: ${{ inputs.kasha-flake }}
         paths-file: ${{ steps.paths.outputs.file || steps.attr-set-paths.outputs.file }}
@@ -344,7 +344,7 @@ runs:
     - name: Publish kasha manifest for the release branch
       if: ${{ always() && steps.pushed.outputs.any == 'true' && inputs.kasha-release-branch != '' }}
       continue-on-error: true
-      uses: zebradil/kasha/.github/actions/emit-manifest@54c0ae1c946e6d69e1d63ee254a75433efd53d34 # v0.22.0
+      uses: zebradil/kasha/.github/actions/emit-manifest@1379e6008af800f7308d4d6b5e6274e460831278 # v0.23.0
       with:
         flake: ${{ inputs.kasha-flake }}
         paths-file: ${{ steps.paths.outputs.file || steps.attr-set-paths.outputs.file }}
