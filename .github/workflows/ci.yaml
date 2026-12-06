@@ -78,18 +78,19 @@ on:
       build-strategy:
         description: >
           `attr-set` (nix-fast-build, for package and library flakes) builds one target per system,
-          the whole `<type>.<system>` set. `uncached-leaves` (for NixOS/nix-darwin system toplevels,
-          which must never be realized on a runner) builds one target per attribute. See the
-          `build` action's description for why the distinction exists.
+          the whole `<type>.<system>` set. `uncached-leaves` (for NixOS/nix-darwin system toplevels)
+          builds one target per attribute and by default never realizes the toplevel on a runner;
+          `realize-filter` opts attrs in. See the `build` action's description for why the
+          distinction exists.
         type: string
         required: false
         default: attr-set
       realize-filter:
         description: >
           `uncached-leaves` only: a bash regex over the built attribute; matching toplevels are also
-          realized and published on legs that push, for hosts that pull their system from the cache
-          (see the `build` action's `realize-filter`). Match only attrs routed to a self-hosted
-          runner whose store holds the closure.
+          realized and published on legs that push outside pull requests, for hosts that pull their
+          system from the cache (see the `build` action's `realize-filter`). Match only attrs routed
+          to a self-hosted runner whose store holds the closure.
         type: string
         required: false
         default: ''
@@ -366,7 +367,8 @@ jobs:
         # empty closure, which is the normal outcome for a fully cached target.
         if: >-
           ${{ always() && inputs.kasha-manifest-source == 'workspace'
-              && steps.build.outputs.paths-file != '' }}
+              && steps.build.outputs.paths-file != ''
+              && steps.build.outputs.manifest-ready == 'true' }}
         env:
           PATHS_FILE: ${{ steps.build.outputs.paths-file }}
         run: |

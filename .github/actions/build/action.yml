@@ -61,11 +61,14 @@ inputs:
   realize-filter:
     description: >
       strategy=uncached-leaves: a bash regex; when `attr` matches and this leg pushes
-      (`cache-s3-url` set), the toplevel itself is built too and its output closure published, for
+      (`cache-s3-url` set, not a pull request), the toplevel itself is built too after the leaves,
+      and its output closure published, for
       a host that pulls its system from the cache instead of assembling it (unattended pull
       upgrades). That realizes the whole closure in the build store, so route such attrs to a
       runner whose store already holds it, like a remote `NIX_CI_STORE`, never to a hosted runner.
-      Empty realizes nothing.
+      If its realization fails, the leaves still push but no manifest is published, so the cache
+      keeps advertising the last generation that has one. An invalid regex fails the step. Empty
+      realizes nothing.
     required: false
     default: ''
   max-jobs:
@@ -139,11 +142,19 @@ outputs:
       and under both it names exactly what was pushed, so a manifest built from it can never
       reference a path the cache does not serve.
     value: ${{ steps.paths.outputs.file || steps.attr-set-paths.outputs.file }}
+  manifest-ready:
+    description: >
+      `true` unless `realize-filter` made this attr's toplevel due and its realization did not
+      succeed. A manifest emitted otherwise would promote a generation without the toplevel that
+      pulling hosts need, so a caller publishing its own manifest from `paths-file` checks this
+      first. The partial push still happens.
+    value: ${{ steps.leaves.outputs.realize != 'true' || steps.leaves.outputs.realized == 'true' }}
 
 runs:
   using: composite
   steps:
     - name: Build uncached leaves
+      id: leaves
       if: ${{ inputs.strategy == 'uncached-leaves' }}
       shell: bash
       env:
@@ -151,39 +162,8 @@ runs:
         MAX_JOBS: ${{ inputs.max-jobs }}
         REALIZE_FILTER: ${{ inputs.realize-filter }}
         CACHE_URL: ${{ inputs.cache-s3-url }}
-      run: |
-        set -euo pipefail
-        drvs=$("$GITHUB_ACTION_PATH/build-set.sh" "$ATTR")
-        # The push publishes what these produce, so it reads the same list.
-        printf '%s\n' "$drvs" > "$RUNNER_TEMP/leaves.txt"
-        realize=false
-        if [[ -n "$REALIZE_FILTER" && -n "$CACHE_URL" && "$ATTR" =~ $REALIZE_FILTER ]]; then
-          realize=true
-        fi
-        if [[ -z "$drvs" ]] && [[ "$realize" != true ]]; then
-          echo "Nothing uncached to build for ${ATTR}."
-          exit 0
-        fi
-        # `<drv>^*` requests all outputs of each derivation.
-        targets=()
-        while IFS= read -r d; do
-          [[ -n "$d" ]] && targets+=("${d}^*")
-        done <<<"$drvs"
-        # --keep-going: build as much as possible so the successful paths can still be published
-        # below. A single broken derivation still fails the job through nix build's exit code,
-        # without forcing everything else to rebuild on the next run.
-        args=(build --keep-going --no-link)
-        if [[ -n "$MAX_JOBS" ]]; then args+=(--max-jobs "$MAX_JOBS"); fi
-        if [[ -n "${NIX_CI_STORE:-}" ]]; then args+=(--store "$NIX_CI_STORE" --eval-store auto); fi
-        if ((${#targets[@]})); then nix "${args[@]}" "${targets[@]}"; fi
-        if [[ "$realize" == true ]]; then
-          # After the leaves, so a failed leaf fails the job before any assembly. Listed as a
-          # leaf, the toplevel's output closure joins what the next step publishes.
-          top=$(nix path-info --derivation ".#${ATTR}")
-          echo "Realizing ${ATTR} for hosts that pull it."
-          nix "${args[@]}" "${top}^*"
-          echo "$top" >> "$RUNNER_TEMP/leaves.txt"
-        fi
+        EVENT_NAME: ${{ github.event_name }}
+      run: '"$GITHUB_ACTION_PATH/build-leaves.sh"'
 
     - name: Resolve built store paths
       id: paths
@@ -333,7 +313,11 @@ runs:
       # target that was already fully cached, so this skips the manifest rather than fail on it.
       # A failed push skips it too, so a manifest never names a path the cache does not serve. The
       # attr-set step needs no such check: it only reports its paths file once the push succeeded.
-      if: ${{ always() && inputs.kasha-manifest == 'true' && inputs.cache-s3-url != '' && steps.push-leaves.outcome != 'failure' }}
+      # A due toplevel that failed to realize skips it as well (see the `manifest-ready` output).
+      if: >-
+        ${{ always() && inputs.kasha-manifest == 'true' && inputs.cache-s3-url != ''
+            && steps.push-leaves.outcome != 'failure'
+            && (steps.leaves.outputs.realize != 'true' || steps.leaves.outputs.realized == 'true') }}
       shell: bash
       env:
         PATHS_FILE: ${{ steps.paths.outputs.file || steps.attr-set-paths.outputs.file }}
