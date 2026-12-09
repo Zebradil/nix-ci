@@ -231,7 +231,7 @@ runs:
 
         # A function rather than an associative array, for bash 3.2 on macOS.
         pre_update_path() {
-          awk -F'\t' -v t="$1" '$1 == t { print $3; exit }' "$RUNNER_TEMP/pre-update-results.tsv"
+          awk -F'\t' -v t="$1" '$2 == t { print $3; exit }' "$RUNNER_TEMP/pre-update-results.tsv"
         }
 
         # Built even without a pre-update path: the updated flake must build for a PR to open.
@@ -248,7 +248,7 @@ runs:
         done < "$RUNNER_TEMP/post-update-failed.txt"
         cut -f3 "$results" > "$RUNNER_TEMP/post-update-outputs.txt"
 
-        while IFS=$'\t' read -r target _ new_path; do
+        while IFS=$'\t' read -r _ target new_path _; do
           old_path=$(pre_update_path "$target")
           if [[ -z "$old_path" ]]; then
             echo "Skipping the diff of $target — pre-update build was not available"
@@ -323,8 +323,8 @@ runs:
           # Resolve the whole derivation closure (including outputs) and keep
           # only paths that exist in the store, so partially built targets
           # still contribute their finished dependencies. A target that built has its
-          # derivation recorded already; only a failed one is evaluated again.
-          drv=$(awk -F'\t' -v t="$target" '$1 == t { print $2; exit }' \
+          # derivation recorded already; only one without (failed, or path-valued) is evaluated.
+          drv=$(awk -F'\t' -v t="$target" '$1 == t && $4 != "" { print $4; exit }' \
             "$RUNNER_TEMP/post-update-results.tsv" 2>/dev/null || true)
           [[ -n "$drv" ]] || drv=$(nix path-info "${store[@]}" --derivation ".#${target}" 2>/dev/null || true)
           [[ -z "$drv" ]] && continue

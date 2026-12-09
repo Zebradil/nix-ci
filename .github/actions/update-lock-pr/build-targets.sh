@@ -11,9 +11,12 @@
 # Usage:
 #   build-targets.sh <targets-file> <results-file> <failed-file>
 #
-# <targets-file> holds one flake attribute per line. Each target that builds is appended to
-# <results-file> as `<target>\t<drv-path>\t<out-path>`, each one that fails to <failed-file>.
-# Exits 0 either way: whether a failure matters is the caller's call.
+# <targets-file> holds one flake attribute per line. Each target that builds appends one row per
+# output to <results-file>: `<target>\t<key>\t<out-path>\t<drv-path>`. The key names the output
+# for diffing: the target itself when it yields one output, `<attr>^<output>` when it selects
+# several (`^*`, `^out,dev`), so pre- and post-update outputs pair up by name. The drv path is
+# empty for a path-valued attribute, which has no derivation. Each target that fails is appended
+# to <failed-file>. Exits 0 either way: whether a failure matters is the caller's call.
 #
 # Env: NIX_CI_STORE, when set, is the store to build in, evaluating locally, as `build` does.
 
@@ -34,15 +37,28 @@ while IFS= read -r t; do
 done <"$targets_file"
 ((${#targets[@]})) || exit 0
 
-# `nix build --json` lists its results in installable order, which pairs them with the targets.
-to_rows() { jq -r '.[] | [.drvPath, .outputs.out] | @tsv'; }
+# `nix build --json` lists its results in installable order, which pairs them with the targets
+# given as arguments. A path-valued attribute yields a bare store path string, not an object.
+to_rows() { # <target>...
+	jq -r '
+		if length != ($ARGS.positional | length) then error("result count mismatch") else . end
+		| to_entries[]
+		| $ARGS.positional[.key] as $t
+		| .value
+		| if type == "string" then [$t, $t, ., ""]
+		  else (.outputs | to_entries) as $outs | .drvPath as $drv
+		    | $outs[]
+		    | [$t, (if ($outs | length) == 1 then $t else "\($t | sub("\\^[^^]*$"; ""))^\(.key)" end),
+		       .value, $drv]
+		  end
+		| @tsv' --args "$@"
+}
 
 echo "::group::Building ${#targets[@]} targets"
 if json=$(nix build ${store[@]+"${store[@]}"} --keep-going --no-link --json "${installables[@]}") \
-	&& rows=$(to_rows <<<"$json") \
-	&& [[ $(grep -c . <<<"$rows") -eq ${#targets[@]} ]]; then
+	&& rows=$(to_rows "${targets[@]}" <<<"$json"); then
 	echo "::endgroup::"
-	paste <(printf '%s\n' "${targets[@]}") <(printf '%s\n' "$rows") >>"$results"
+	printf '%s\n' "$rows" >>"$results"
 	exit 0
 fi
 echo "::endgroup::"
@@ -51,8 +67,8 @@ echo "::warning::The batched build failed; building each target alone to find wh
 for t in "${targets[@]}"; do
 	echo "::group::Building $t"
 	if json=$(nix build ${store[@]+"${store[@]}"} --keep-going --no-link --json ".#$t") \
-		&& row=$(to_rows <<<"$json") && [[ -n "$row" ]]; then
-		printf '%s\t%s\n' "$t" "$row" >>"$results"
+		&& rows=$(to_rows "$t" <<<"$json") && [[ -n "$rows" ]]; then
+		printf '%s\n' "$rows" >>"$results"
 	else
 		printf '%s\n' "$t" >>"$failed"
 	fi
