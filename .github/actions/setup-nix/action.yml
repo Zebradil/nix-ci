@@ -47,6 +47,17 @@ inputs:
     description: Additional nix.conf lines appended verbatim to the installer's configuration.
     required: false
     default: ''
+  cache-scope:
+    description: >
+      Gives the job its own `~/.cache/nix` cache instead of the one shared under the flake.lock
+      hash. The shared cache holds whatever the first job to run with a given flake.lock saved, and
+      every later job hits that key and saves nothing. That suits jobs that fetch the same inputs,
+      but not one that fetches others: the flake.lock update fetches the latest revision of every
+      input, so with the shared cache it unpacks each of them again every run. A scoped job restores
+      its own latest cache, falls back to the shared one, and saves a new one on every run (about
+      130 MB for znix). Letters, digits, '.', '_' and '-' only. Empty uses the shared cache.
+    required: false
+    default: ''
 
 outputs:
   signing-key-file:
@@ -160,10 +171,29 @@ runs:
         echo "::error::signing key's public half (${pub}) is not a trusted public key; add it to extra-trusted-public-keys or fix the signing key"
         exit 1
 
+    # The scope sits between slashes, which it may not contain, so one scope's restore prefix
+    # never matches another scope that merely starts with the same name.
+    - name: Check cache scope
+      if: inputs.cache-scope != ''
+      shell: bash
+      env:
+        SCOPE: ${{ inputs.cache-scope }}
+      run: |
+        if [[ ! "$SCOPE" =~ ^[A-Za-z0-9._-]+$ ]]; then
+          echo "::error::cache-scope '${SCOPE}' may contain only letters, digits, '.', '_' and '-'"
+          exit 1
+        fi
+
+    # A scoped key carries the run id so every run saves: keyed by flake.lock alone, a run whose
+    # lock did not change since the last one would hit that run's key and save nothing it fetched.
     - name: Cache Nix download artefacts
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/nix
-        key: nix-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/flake.lock') }}
+        key: >-
+          ${{ inputs.cache-scope != ''
+              && format('nix-cache-{0}-{1}-scope/{2}/{3}', runner.os, runner.arch, inputs.cache-scope, github.run_id)
+              || format('nix-cache-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('**/flake.lock')) }}
         restore-keys: |
+          ${{ inputs.cache-scope != '' && format('nix-cache-{0}-{1}-scope/{2}/', runner.os, runner.arch, inputs.cache-scope) || '' }}
           nix-cache-${{ runner.os }}-${{ runner.arch }}-
