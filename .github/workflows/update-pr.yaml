@@ -164,7 +164,7 @@ jobs:
           token: ${{ steps.sts.outputs.token || steps.app-token.outputs.token || github.token }}
 
       - name: Setup Nix
-        uses: zebradil/nix-ci/.github/actions/setup-nix@v6.1.1 # x-release-please-version
+        uses: zebradil/nix-ci/.github/actions/setup-nix@wt/261209-232638-update-fetch-cache
         with:
           extra-substituters: ${{ inputs.cache-url }} ${{ inputs.box-url }}
           extra-trusted-public-keys: ${{ inputs.cache-public-key }}
