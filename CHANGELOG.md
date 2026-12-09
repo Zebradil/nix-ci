@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.1.1](https://github.com/Zebradil/nix-ci/compare/v6.1.0...v6.1.1) (2026-12-09)
+
+
+### Performance
+
+* **update-lock-pr:** build diff targets in one nix build ([#66](https://github.com/Zebradil/nix-ci/issues/66)) ([1cce0e2](https://github.com/Zebradil/nix-ci/commit/1cce0e29a92c61d5000673e9a2cb267b0fe5cf3e))
+
 ## [6.1.0](https://github.com/Zebradil/nix-ci/compare/v6.0.0...v6.1.0) (2026-12-06)
 
 
