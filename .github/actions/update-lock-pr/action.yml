@@ -194,32 +194,20 @@ runs:
       if: ${{ steps.check.outputs.has_changes == 'true' && inputs.diff-targets != '' }}
       shell: bash
       run: |
-        # A runner that declares NIX_CI_STORE builds there, evaluating locally, as `build` does.
-        store=()
-        if [[ -n "${NIX_CI_STORE:-}" ]]; then store=(--store "$NIX_CI_STORE" --eval-store auto); fi
-
         # Save the updated flake.lock and restore the old one so nix build evaluates the old inputs.
         cp flake.lock "$RUNNER_TEMP/new-flake.lock"
         git checkout -- flake.lock
 
-        # Appended straight to the file the diff step reads, rather than collected in an
-        # associative array: the macOS runners' /bin/bash is 3.2 and has no `declare -A`.
-        : > "$RUNNER_TEMP/pre-update-paths.txt"
+        : > "$RUNNER_TEMP/pre-update-results.tsv"
+        : > "$RUNNER_TEMP/pre-update-failed.txt"
         : > "$RUNNER_TEMP/build-failures.txt"
+        # A target that fails here only loses its diff; the others still get built and diffed.
+        "$GITHUB_ACTION_PATH/build-targets.sh" "$RUNNER_TEMP/diff-targets.txt" \
+          "$RUNNER_TEMP/pre-update-results.tsv" "$RUNNER_TEMP/pre-update-failed.txt"
         while IFS= read -r target; do
-          [[ -z "$target" ]] && continue
-          echo "::group::Building pre-update: $target"
-          # --keep-going and tolerate failure so one broken target does not
-          # abort the loop; other targets still get built and diffed.
-          if path=$(nix build "${store[@]}" --keep-going ".#${target}" --no-link --print-out-paths); then
-            printf '%s=%s\n' "$target" "$path" >> "$RUNNER_TEMP/pre-update-paths.txt"
-            echo "Pre-update store path: $path"
-          else
-            echo "::warning::Pre-update build failed for ${target}; skipping its diff."
-            printf -- '- `%s` — pre-update build failed\n' "$target" >> "$RUNNER_TEMP/build-failures.txt"
-          fi
-          echo "::endgroup::"
-        done < "$RUNNER_TEMP/diff-targets.txt"
+          echo "::warning::Pre-update build failed for ${target}; skipping its diff."
+          printf -- '- `%s` — pre-update build failed\n' "$target" >> "$RUNNER_TEMP/build-failures.txt"
+        done < "$RUNNER_TEMP/pre-update-failed.txt"
 
         # Restore the updated flake.lock for subsequent steps.
         cp "$RUNNER_TEMP/new-flake.lock" flake.lock
@@ -228,10 +216,6 @@ runs:
       if: ${{ steps.check.outputs.has_changes == 'true' && inputs.diff-targets != '' }}
       shell: bash
       run: |
-        # A runner that declares NIX_CI_STORE builds there, evaluating locally, as `build` does.
-        store=()
-        if [[ -n "${NIX_CI_STORE:-}" ]]; then store=(--store "$NIX_CI_STORE" --eval-store auto); fi
-
         # diff-closures reads both closures through the store API, so it works in NIX_CI_STORE,
         # where nvd and dix cannot: they resolve the roots on the local filesystem first. It colours
         # its output even into a pipe and ignores NO_COLOR, hence the sed. Its stderr stays in the
@@ -241,41 +225,30 @@ runs:
             | sed $'s/\033\\[[0-9;]*m//g'
         }
 
-        pre_paths_file="$RUNNER_TEMP/pre-update-paths.txt"
         diff_lines="$RUNNER_TEMP/package-diff-lines.tsv"
         : > "$diff_lines"
         target_notes=""
 
-        # Store paths never contain '=', so the first field is the target and the rest is
-        # the path. A function rather than an associative array, for bash 3.2 on macOS.
+        # A function rather than an associative array, for bash 3.2 on macOS.
         pre_update_path() {
-          [[ -f "$pre_paths_file" ]] || return 0
-          while IFS='=' read -r t p; do
-            if [[ "$t" == "$1" ]]; then
-              printf '%s' "$p"
-              return 0
-            fi
-          done < "$pre_paths_file"
+          awk -F'\t' -v t="$1" '$2 == t { print $3; exit }' "$RUNNER_TEMP/pre-update-results.tsv"
         }
 
+        # Built even without a pre-update path: the updated flake must build for a PR to open.
+        # Every broken target is reported in one run, and whatever did build still gets pushed below.
+        results="$RUNNER_TEMP/post-update-results.tsv"
+        : > "$results"
+        : > "$RUNNER_TEMP/post-update-failed.txt"
+        "$GITHUB_ACTION_PATH/build-targets.sh" "$RUNNER_TEMP/diff-targets.txt" \
+          "$results" "$RUNNER_TEMP/post-update-failed.txt"
         post_failed=false
-        : > "$RUNNER_TEMP/post-update-outputs.txt"
         while IFS= read -r target; do
-          [[ -z "$target" ]] && continue
+          echo "::error::Post-update build failed for ${target}."
+          post_failed=true
+        done < "$RUNNER_TEMP/post-update-failed.txt"
+        cut -f3 "$results" > "$RUNNER_TEMP/post-update-outputs.txt"
 
-          # Built even without a pre-update path: the updated flake must build for a PR to open.
-          echo "::group::Building post-update: $target"
-          # --keep-going and no early exit, so every broken target is reported in one run and
-          # whatever did build still gets pushed below.
-          if ! new_path=$(nix build "${store[@]}" --keep-going ".#${target}" --no-link --print-out-paths); then
-            echo "::endgroup::"
-            echo "::error::Post-update build failed for ${target}."
-            post_failed=true
-            continue
-          fi
-          echo "::endgroup::"
-          printf '%s\n' "$new_path" >> "$RUNNER_TEMP/post-update-outputs.txt"
-
+        while IFS=$'\t' read -r _ target new_path _; do
           old_path=$(pre_update_path "$target")
           if [[ -z "$old_path" ]]; then
             echo "Skipping the diff of $target — pre-update build was not available"
@@ -306,7 +279,7 @@ runs:
             # can print nothing; say so rather than leave the target out of the body.
             target_notes+=$'\n\n<details>\n<summary><code>'"$target"$'</code> — store path changed, no version or size changes reported</summary>\n\n`'"$old_path"$'` → `'"$new_path"$'`\n</details>'
           fi
-        done < "$RUNNER_TEMP/diff-targets.txt"
+        done < "$results"
 
         diff_output=""
         if [[ -s "$diff_lines" ]]; then
@@ -349,8 +322,11 @@ runs:
           [[ -z "$target" ]] && continue
           # Resolve the whole derivation closure (including outputs) and keep
           # only paths that exist in the store, so partially built targets
-          # still contribute their finished dependencies.
-          drv=$(nix path-info "${store[@]}" --derivation ".#${target}" 2>/dev/null || true)
+          # still contribute their finished dependencies. A target that built has its
+          # derivation recorded already; only one without (failed, or path-valued) is evaluated.
+          drv=$(awk -F'\t' -v t="$target" '$1 == t && $4 != "" { print $4; exit }' \
+            "$RUNNER_TEMP/post-update-results.tsv" 2>/dev/null || true)
+          [[ -n "$drv" ]] || drv=$(nix path-info "${store[@]}" --derivation ".#${target}" 2>/dev/null || true)
           [[ -z "$drv" ]] && continue
           # Build-closure outputs minus the .drv files themselves (we publish
           # built outputs, not derivations).
