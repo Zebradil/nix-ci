@@ -1,5 +1,17 @@
 # Changelog
 
+## [6.2.0](https://github.com/Zebradil/nix-ci/compare/v6.1.1...v6.2.0) (2026-12-10)
+
+
+### Features
+
+* **setup-nix:** let a job keep its own fetcher cache ([#68](https://github.com/Zebradil/nix-ci/issues/68)) ([8761dc0](https://github.com/Zebradil/nix-ci/commit/8761dc03f58cf86630a2082482cd15f8bd146a38))
+
+
+### Fixes
+
+* **update-lock-pr:** count targets correctly in the package diff table ([#71](https://github.com/Zebradil/nix-ci/issues/71)) ([b6653bb](https://github.com/Zebradil/nix-ci/commit/b6653bbe079aba6c231787f07eec59f88b92de44))
+
 ## [6.1.1](https://github.com/Zebradil/nix-ci/compare/v6.1.0...v6.1.1) (2026-12-09)
 
 
