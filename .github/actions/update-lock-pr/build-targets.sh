@@ -13,8 +13,9 @@
 #
 # <targets-file> holds one flake attribute per line. Each target that builds appends one row per
 # output to <results-file>: `<target>\t<key>\t<out-path>\t<drv-path>`. The key names the output
-# for diffing: the target itself when it yields one output, `<attr>^<output>` when it selects
-# several (`^*`, `^out,dev`), so pre- and post-update outputs pair up by name. The drv path is
+# for diffing: the target itself when it names no outputs and yields one, `<attr>^<output>`
+# otherwise, so pre- and post-update outputs pair up by name even when an update adds or drops
+# an output. The drv path is
 # empty for a path-valued attribute, which has no derivation. Each target that fails is appended
 # to <failed-file>. Exits 0 either way: whether a failure matters is the caller's call.
 #
@@ -48,7 +49,8 @@ to_rows() { # <target>...
 		| if type == "string" then [$t, $t, ., ""]
 		  else (.outputs | to_entries) as $outs | .drvPath as $drv
 		    | $outs[]
-		    | [$t, (if ($outs | length) == 1 then $t else "\($t | sub("\\^[^^]*$"; ""))^\(.key)" end),
+		    | [$t, (if ($outs | length) == 1 and ($t | contains("^") | not) then $t
+		            else "\($t | sub("\\^[^^]*$"; ""))^\(.key)" end),
 		       .value, $drv]
 		  end
 		| @tsv' --args "$@"

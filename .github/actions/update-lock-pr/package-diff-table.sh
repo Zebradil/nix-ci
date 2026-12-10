@@ -17,8 +17,14 @@ lines_file="${1:?Usage: package-diff-table.sh <lines-file>}"
 awk -F'\t' '
 	{
 		target = $1
-		sub(/^[^.]*\.[^.]*\./, "", target)
-		if (!(target in seen)) { seen[target] = 1; names[++ntargets] = target }
+		if (!(target in seen)) {
+			seen[target] = 1; names[++ntargets] = target
+			# <type>.<system>.<name> reads as <name>. A label two targets share falls back to the
+			# full attribute in list().
+			short = target
+			sub(/^[^.]*\.[^.]*\./, "", short)
+			label[target] = short; nlabel[short]++
+		}
 
 		# A diff-closures line is "name: OLD → NEW, SIZE", "name: OLD → NEW" or "name: SIZE",
 		# where OLD and NEW may be comma-separated version lists.
@@ -44,10 +50,13 @@ awk -F'\t' '
 		has[key, target] = 1
 	}
 	# The shorter of the targets that have the change and the ones that lack it.
-	function list(key, want,   t, out) {
+	function list(key, want,   t, n, out) {
 		out = ""
-		for (t = 1; t <= ntargets; t++)
-			if (((key, names[t]) in has) == want) out = out (out == "" ? "" : ", ") "`" names[t] "`"
+		for (t = 1; t <= ntargets; t++) {
+			n = names[t]
+			if (((key, n) in has) != want) continue
+			out = out (out == "" ? "" : ", ") "`" (nlabel[label[n]] > 1 ? n : label[n]) "`"
+		}
 		return out
 	}
 	END {

@@ -13,8 +13,8 @@ trap 'rm -rf "$root"' EXIT
 fails=0
 
 # The stub answers like `nix build --json`: a bare string for a target named p (a path-valued
-# attribute), outputs dev and out for a `^*` target, out alone otherwise. It fails any call that
-# names the target in $BROKEN.
+# attribute), outputs dev and out for a `^*` target other than s^*, out alone otherwise. It fails
+# any call that names the target in $BROKEN.
 mkdir -p "$root/bin"
 cat >"$root/bin/nix" <<'EOF'
 #!/usr/bin/env bash
@@ -29,6 +29,7 @@ for arg; do
 	sep=,
 	case "$t" in
 	p) printf '"/nix/store/p"' ;;
+	s^\*) printf '{"drvPath":"/nix/store/s.drv","outputs":{"out":"/nix/store/s"}}' ;;
 	*^\*) printf '{"drvPath":"/nix/store/%s.drv","outputs":{"dev":"/nix/store/%s-dev","out":"/nix/store/%s"}}' "$a" "$a" "$a" ;;
 	*) printf '{"drvPath":"/nix/store/%s.drv","outputs":{"out":"/nix/store/%s"}}' "$a" "$a" ;;
 	esac
@@ -60,7 +61,7 @@ expect() { # <description> <expected> <actual>
 calls() { wc -l <"$T/log" | tr -d ' '; }
 row() { printf '%s\t%s\t%s\t%s\n' "$@"; }
 
-run "" a p 'm^*'
+run "" a p 'm^*' 's^*'
 expect "batch: exit code" 0 "$rc"
 expect "batch: one nix call" 1 "$(calls)"
 expect "batch: one row per output, in target order" \
@@ -69,6 +70,7 @@ expect "batch: one row per output, in target order" \
 		row p p /nix/store/p ''
 		row 'm^*' 'm^dev' /nix/store/m-dev /nix/store/m.drv
 		row 'm^*' 'm^out' /nix/store/m /nix/store/m.drv
+		row 's^*' 's^out' /nix/store/s /nix/store/s.drv
 	)" "$(cat "$T/results")"
 expect "batch: no failures" "" "$(cat "$T/failed")"
 

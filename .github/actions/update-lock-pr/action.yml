@@ -256,6 +256,8 @@ runs:
           fi
 
           if [[ "$old_path" == "$new_path" ]]; then
+            # Counted, so a change on other targets reads "all except" this one rather than "all".
+            printf '%s\t\n' "$target" >> "$diff_lines"
             target_notes+=$'\n\n<details>\n<summary><code>'"$target"$'</code> — no change</summary>\n\nStore path unchanged: `'"$new_path"$'`\n</details>'
             continue
           fi
