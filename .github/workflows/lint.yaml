@@ -27,6 +27,7 @@ jobs:
           .github/actions/build/push.sh --self-test
           .github/actions/build/build-leaves.test.sh
           .github/actions/update-lock-pr/build-targets.test.sh
+          .github/actions/update-lock-pr/package-diff-table.test.sh
           .github/actions/eval-memory/eval-memory.sh --self-test
 
       # The reusable workflows pin the sibling actions they call. Nothing bumps those refs
