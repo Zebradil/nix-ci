@@ -389,7 +389,6 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/emit-manifest
         with:
-          flake: ${{ github.event.repository.name }}
           paths-file: ${{ steps.build.outputs.paths-file }}
           attr: ${{ format(inputs.kasha-attr || '{0}', matrix.attr, matrix.system) }}
           s3-url: ${{ steps.cache.outputs.url }}
@@ -403,7 +402,6 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/emit-manifest
         with:
-          flake: ${{ github.event.repository.name }}
           paths-file: ${{ steps.build.outputs.paths-file }}
           attr: ${{ format(inputs.kasha-attr || '{0}', matrix.attr, matrix.system) }}
           branch: ${{ steps.release.outputs.tag }}
