@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.3.0](https://github.com/Zebradil/nix-ci/compare/v6.2.0...v6.3.0) (2026-12-14)
+
+
+### Features
+
+* default kasha flake id to host/owner/repo ([#73](https://github.com/Zebradil/nix-ci/issues/73)) ([d8b8cb9](https://github.com/Zebradil/nix-ci/commit/d8b8cb9b653905cb71be47ae0f1e346f9523f959))
+
 ## [6.2.0](https://github.com/Zebradil/nix-ci/compare/v6.1.1...v6.2.0) (2026-12-10)
 
 
