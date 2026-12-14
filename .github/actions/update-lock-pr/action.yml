@@ -85,9 +85,11 @@ inputs:
     required: false
     default: ''
   kasha-flake:
-    description: Flake id the kasha manifest is filed under (`roots/<flake>/<gen>.json`).
+    description: >
+      Flake id the kasha manifest is filed under (`roots/<flake>/<gen>.json`). Empty leaves it to the
+      emit-manifest action: `<host>/<owner>/<repo>` of the calling repository, lowercased.
     required: false
-    default: ${{ github.event.repository.name }}
+    default: ''
   kasha-attr:
     description: >
       Retention group for the manifest. A fixed name rather than a target: `diff-targets` can change

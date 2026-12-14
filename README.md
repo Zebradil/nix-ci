@@ -220,8 +220,8 @@ Chaining example, notifying a mirror after the build:
 exactly the paths pushed. A pushed path no manifest names is invisible to kasha's mirror-down and
 retention, and its GC deletes it once it passes the 24h grace window, so this is not optional.
 
-The manifest is filed under the repository name as the flake id and the built attribute as the
-retention group. Override them with `kasha-flake` and `kasha-attr`. Jobs that push disjoint
+The manifest is filed under the repository as the flake id, `<host>/<owner>/<repo>` lowercased
+(`github.com/zebradil/znix`), and the built attribute as the retention group. Override them with `kasha-flake` and `kasha-attr`. Jobs that push disjoint
 closures — one per system, say — need distinct groups, or the newest job's generation evicts the
 others'. `build` takes `attr` per job, so the default already keeps them apart.
 
