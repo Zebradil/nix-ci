@@ -46,12 +46,21 @@ inputs:
       Empty keeps everything.
     required: false
     default: ''
+  batch-by-system:
+    description: >
+      'true' emits one target per system after filtering, its `attrs` listing the attributes that
+      survived and its `attr` naming the system: the shape `build`'s `batched-leaves` strategy
+      takes.
+    required: false
+    default: 'false'
 
 outputs:
   matrix:
     description: >
       JSON matrix include list, e.g.
-      `{"include":[{"attr":"checks.x86_64-linux.myhost","system":"x86_64-linux","runner":"ubuntu-latest"}]}`.
+      `{"include":[{"attr":"checks.x86_64-linux.myhost","system":"x86_64-linux","runner":"ubuntu-latest"}]}`,
+      or with `batch-by-system`
+      `{"include":[{"attr":"x86_64-linux","attrs":["checks.x86_64-linux.myhost"],"system":"x86_64-linux","runner":"ubuntu-latest"}]}`.
     value: ${{ steps.discover.outputs.matrix }}
   has-targets:
     description: >
@@ -70,4 +79,5 @@ runs:
         RUNNER_MAPPING: ${{ inputs.runner-mapping }}
         ATTR_FILTER: ${{ inputs.attr-filter }}
         GROUP_BY_SYSTEM: ${{ inputs.group-by-system }}
+        BATCH_BY_SYSTEM: ${{ inputs.batch-by-system }}
       run: "$GITHUB_ACTION_PATH/discover-targets.sh"

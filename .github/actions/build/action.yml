@@ -22,6 +22,14 @@ description: >
   The exception is `realize-filter`: a host that pulls its system unattended cannot assemble the
   toplevel without building, so matching attrs are realized after their leaves, on legs that push.
 
+  `batched-leaves` does what `uncached-leaves` does for several attrs of one system in one job.
+  `build-batch.sh` evaluates them in a single process, plans each with `build-set.sh`, builds the
+  union of their leaves in one `nix build`, and realizes the due toplevels whose own leaves built.
+  One push carries every attr's paths, and a kasha manifest per attr names that attr's share, so
+  hosts find their generations exactly where a job per attr would have filed them. A job per attr
+  pays for a runner, an input fetch and a full evaluation even when it has nothing to build; on a
+  self-hosted pool those jobs queue ahead of the ones with work.
+
   nix-fast-build cannot express the second shape: its `--select` runs before any store lookup, and
   every one of its build paths ends in realizing the toplevel derivation. Its uploader also
   converts `.drv` paths to outputs, so it can never publish a recipe.
@@ -51,21 +59,24 @@ inputs:
   attr:
     description: >
       strategy=uncached-leaves: one flake attribute, e.g. `checks.x86_64-linux.myhost-build`.
+      strategy=batched-leaves: whitespace-separated flake attributes, all for the runner's system.
       strategy=attr-set: a fragment holding a set of derivations, e.g. `checks.x86_64-linux`, or a
       single derivation.
     required: true
   strategy:
-    description: '`attr-set` or `uncached-leaves`. See the action description for which to use.'
+    description: >
+      `attr-set`, `uncached-leaves` or `batched-leaves`. See the action description for which to
+      use.
     required: false
     default: attr-set
   realize-filter:
     description: >
-      strategy=uncached-leaves: a bash regex; when `attr` matches and this leg pushes
-      (`cache-s3-url` set, not a pull request), the toplevel itself is built too after the leaves,
-      and its output closure published, for
-      a host that pulls its system from the cache instead of assembling it (unattended pull
-      upgrades). That realizes the whole closure in the build store, so route such attrs to a
-      runner whose store already holds it, like a remote `NIX_CI_STORE`, never to a hosted runner.
+      strategy=uncached-leaves or batched-leaves: a bash regex; when `attr` matches and this leg
+      pushes (`cache-s3-url` set, not a pull request), the toplevel itself is built too after the
+      leaves, and its output closure published, for a host that pulls its system from the cache
+      instead of assembling it (unattended pull upgrades). That realizes the whole closure in the
+      build store, so route such attrs to a runner whose store already holds it, like a remote
+      `NIX_CI_STORE`, never to a hosted runner.
       If its realization fails, the leaves still push but no manifest is published, so the cache
       keeps advertising the last generation that has one. An invalid regex fails the step. Empty
       realizes nothing.
@@ -122,7 +133,7 @@ inputs:
     description: >
       Retention group for the manifest within its flake and branch. Defaults to `attr`. Must differ
       between jobs that push disjoint closures, such as one per system, or the newest job's
-      generation evicts the others'.
+      generation evicts the others'. With batched-leaves, `{0}` in it stands for each attribute.
     required: false
     default: ''
   kasha-release-branch:
@@ -143,13 +154,15 @@ outputs:
       a mirror — that needs to know what this step put in the cache. Populated for both strategies,
       and under both it names exactly what was pushed, so a manifest built from it can never
       reference a path the cache does not serve.
-    value: ${{ steps.paths.outputs.file || steps.attr-set-paths.outputs.file }}
+    value: >-
+      ${{ steps.paths.outputs.file || steps.attr-set-paths.outputs.file
+          || steps.batch-paths.outputs.file }}
   manifest-ready:
     description: >
-      `true` unless `realize-filter` made this attr's toplevel due and its realization did not
-      succeed. A manifest emitted otherwise would promote a generation without the toplevel that
-      pulling hosts need, so a caller publishing its own manifest from `paths-file` checks this
-      first. The partial push still happens.
+      uncached-leaves: `true` unless `realize-filter` made this attr's toplevel due and its
+      realization did not succeed. A manifest emitted otherwise would promote a generation without
+      the toplevel that pulling hosts need, so a caller publishing its own manifest from
+      `paths-file` checks this first. The partial push still happens.
     value: ${{ steps.leaves.outputs.realize != 'true' || steps.leaves.outputs.realized == 'true' }}
 
 runs:
@@ -181,28 +194,7 @@ runs:
         drv=$(nix path-info --derivation ".#${ATTR}" 2>/dev/null || true)
         leaves="$RUNNER_TEMP/leaves.txt"
         [[ -f "$leaves" ]] || : > "$leaves"
-        : > "$RUNNER_TEMP/outputs.txt" "$RUNNER_TEMP/invalid.txt" "$RUNNER_TEMP/store-paths.txt"
-        # The outputs live wherever they were built; build-set.sh copied the recipe there too.
-        store=(nix-store)
-        if [[ -n "${NIX_CI_STORE:-}" ]]; then store+=(--store "$NIX_CI_STORE"); fi
-        # What this build produced: the outputs of the leaves it built, with their runtime
-        # closures. Derived from the build, never from what else the store holds, so a long-lived
-        # or shared store publishes the same set as a fresh runner.
-        xargs -r "${store[@]}" --query --outputs < "$leaves" | sort -u > "$RUNNER_TEMP/outputs.txt"
-        # --print-invalid lists the missing paths in one call, so a partial build contributes its
-        # finished outputs without spawning a process per path.
-        xargs -r "${store[@]}" --check-validity --print-invalid \
-          < "$RUNNER_TEMP/outputs.txt" 2>/dev/null | sort -u > "$RUNNER_TEMP/invalid.txt" || true
-        comm -23 "$RUNNER_TEMP/outputs.txt" "$RUNNER_TEMP/invalid.txt" \
-          | xargs -r "${store[@]}" --query --requisites > "$RUNNER_TEMP/store-paths.txt"
-        if [[ -n "$drv" ]]; then
-          # Also publish the toplevel's .drv recipe closure — its input drvs and source paths, text
-          # at KB scale. This is what lets a consuming host run the toplevel's assembly locally,
-          # substituting every input from the cache, instead of needing the toplevel output itself.
-          # These paths are store-valid by construction, having just been instantiated.
-          "${store[@]}" --query --requisites "$drv" >> "$RUNNER_TEMP/store-paths.txt"
-          sort -u -o "$RUNNER_TEMP/store-paths.txt" "$RUNNER_TEMP/store-paths.txt"
-        fi
+        "$GITHUB_ACTION_PATH/resolve-paths.sh" "$leaves" "$drv" > "$RUNNER_TEMP/store-paths.txt"
         echo "file=$RUNNER_TEMP/store-paths.txt" >> "$GITHUB_OUTPUT"
 
     - name: Push store paths
@@ -223,6 +215,82 @@ runs:
           exit 0
         fi
         "$GITHUB_ACTION_PATH/push.sh" "$PATHS_FILE"
+
+    - name: Build batch
+      id: batch
+      if: ${{ inputs.strategy == 'batched-leaves' }}
+      shell: bash
+      env:
+        ATTRS: ${{ inputs.attr }}
+        MAX_JOBS: ${{ inputs.max-jobs }}
+        REALIZE_FILTER: ${{ inputs.realize-filter }}
+        CACHE_URL: ${{ inputs.cache-s3-url }}
+        EVENT_NAME: ${{ github.event_name }}
+      run: '"$GITHUB_ACTION_PATH/build-batch.sh"'
+
+    - name: Resolve and push the batch
+      id: batch-paths
+      # always(): a partially failed batch still publishes what it built.
+      if: >-
+        ${{ always() && inputs.strategy == 'batched-leaves' && inputs.cache-s3-url != ''
+            && steps.batch.outputs.dir != '' }}
+      shell: bash
+      env:
+        BATCH_DIR: ${{ steps.batch.outputs.dir }}
+        CACHE_URL: ${{ inputs.cache-s3-url }}
+        CACHE_TOKEN: ${{ inputs.cache-token }}
+        STORE_PARAMS: ${{ inputs.store-params }}
+        AWS_ACCESS_KEY_ID: ${{ inputs.aws-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.aws-secret-access-key }}
+      run: |
+        set -euo pipefail
+        # Per line, for its manifest; then the union, for one push.
+        n=0
+        : > "$BATCH_DIR/paths.txt"
+        while IFS=$'\t' read -r _ drv _; do
+          n=$((n + 1))
+          [[ -n "$drv" ]] || continue
+          "$GITHUB_ACTION_PATH/resolve-paths.sh" "$BATCH_DIR/$n.leaves" "$drv" > "$BATCH_DIR/$n.paths"
+          cat "$BATCH_DIR/$n.paths" >> "$BATCH_DIR/paths.txt"
+        done < "$BATCH_DIR/targets.tsv"
+        sort -u -o "$BATCH_DIR/paths.txt" "$BATCH_DIR/paths.txt"
+        if [[ -s "$BATCH_DIR/paths.txt" ]]; then
+          "$GITHUB_ACTION_PATH/push.sh" "$BATCH_DIR/paths.txt"
+          echo "any=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "No valid store paths to push."
+        fi
+        echo "file=$BATCH_DIR/paths.txt" >> "$GITHUB_OUTPUT"
+
+    - name: Publish kasha manifests for the batch
+      # Only after a successful push, so a manifest never names a path the cache does not serve.
+      # Best-effort like the per-attr manifest.
+      if: >-
+        ${{ always() && inputs.kasha-manifest == 'true' && steps.batch-paths.outcome == 'success'
+            && steps.batch-paths.outputs.any == 'true' }}
+      continue-on-error: true
+      shell: bash
+      env:
+        # The kasha release whose `kasha emit` the per-attr manifest steps below run, through its
+        # emit-manifest action; bump both together.
+        KASHA_SRC: github:zebradil/kasha/9ef04f3fdb87345607a1b0d2df2dd0cf67598d8e # v1.1.0
+        # As the emit-manifest action does: kasha-bin comes from kasha's own cache, whatever the
+        # caller trusts.
+        NIX_CONFIG: |
+          extra-substituters = https://znix.zebradil.dev
+          extra-trusted-public-keys = kasha-ci-1:KNW/sz+Zz800U/IFZ38vH5rvlHtM3Fb0Q/wmDJquG+U=
+        BATCH_DIR: ${{ steps.batch.outputs.dir }}
+        KASHA_ATTR: ${{ inputs.kasha-attr }}
+        KASHA_FLAKE: ${{ inputs.kasha-flake }}
+        RELEASE_BRANCH: ${{ inputs.kasha-release-branch }}
+        S3_URL: ${{ inputs.cache-s3-url }}
+        KASHA_TOKEN: ${{ inputs.cache-token }}
+        AWS_ACCESS_KEY_ID: ${{ inputs.aws-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.aws-secret-access-key }}
+      run: |
+        set -euo pipefail
+        out=$(nix build --no-link --print-out-paths "${KASHA_SRC}#kasha-bin^out")
+        KASHA_BIN="$out/bin/kasha" "$GITHUB_ACTION_PATH/emit-manifests.sh"
 
     - name: Build attribute set
       if: ${{ inputs.strategy == 'attr-set' }}

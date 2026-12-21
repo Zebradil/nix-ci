@@ -5,8 +5,8 @@ name: Nix CI
 #
 #   1. check     — `nix flake check` plus optional `nix fmt -- --check`
 #   2. discover  — enumerate flake outputs into a build matrix
-#   3. build     — one job per discovered target, pushing what it built and publishing a kasha
-#                  generation manifest for it
+#   3. build     — one job per discovered target (per system with `batched-leaves`), pushing
+#                  what it built and publishing a kasha generation manifest per target
 #   4. result    — one status that is green only when all of the above are; make it the required
 #                  check
 #
@@ -20,9 +20,10 @@ name: Nix CI
 # workflow and read the signing key anyway. Legs routed through `self-hosted-runner-mapping` are
 # the exception: they publish from non-pull-request runs only.
 #
-# There is no cache-probe job. Both build strategies establish for themselves what is already
-# cached — `attr-set` through nix-fast-build's `--skip-cached`, `uncached-leaves` through
-# `build-set.sh` — so a separate probe would only save spawning a job that exits in seconds.
+# There is no cache-probe job. Every build strategy establishes for itself what is already
+# cached — `attr-set` through nix-fast-build's `--skip-cached`, the leaves strategies through
+# `build-set.sh`. A probe evaluates every target, which is most of what a build job with nothing
+# to build costs; `batched-leaves` instead evaluates all of a system's targets in one job.
 #
 # The action refs below are pinned to this workflow's own version and bumped by the release, so a
 # workflow never runs actions from a different release than the one it shipped in.
@@ -80,17 +81,27 @@ on:
           `attr-set` (nix-fast-build, for package and library flakes) builds one target per system,
           the whole `<type>.<system>` set. `uncached-leaves` (for NixOS/nix-darwin system toplevels)
           builds one target per attribute and by default never realizes the toplevel on a runner;
-          `realize-filter` opts attrs in. See the `build` action's description for why the
-          distinction exists.
+          `realize-filter` opts attrs in. `batched-leaves` builds every attribute of a system the
+          way `uncached-leaves` does, in one job that evaluates them together; pair it with
+          `max-jobs`. See the `build` action's description for why the distinction exists.
         type: string
         required: false
         default: attr-set
       realize-filter:
         description: >
-          `uncached-leaves` only: a bash regex over the built attribute; matching toplevels are also
-          realized and published on legs that push outside pull requests, for hosts that pull their
-          system from the cache (see the `build` action's `realize-filter`). Match only attrs routed
-          to a self-hosted runner whose store holds the closure.
+          `uncached-leaves` and `batched-leaves` only: a bash regex over the built attribute;
+          matching toplevels are also realized and published on legs that push outside pull
+          requests, for hosts that pull their system from the cache (see the `build` action's
+          `realize-filter`). Match only attrs routed to a self-hosted runner whose store holds the
+          closure.
+        type: string
+        required: false
+        default: ''
+      max-jobs:
+        description: >
+          Parallel builds per build job, passed to `nix build --max-jobs`. Empty keeps the
+          runner's own setting, which on a runner image that sets 1 builds a whole batch one
+          derivation at a time.
         type: string
         required: false
         default: ''
@@ -256,6 +267,13 @@ jobs:
       matrix: ${{ steps.discover.outputs.matrix }}
       has-targets: ${{ steps.discover.outputs.has-targets }}
     steps:
+      - name: Validate inputs
+        if: ${{ inputs.build-strategy == 'batched-leaves' && inputs.kasha-manifest-source == 'workspace' }}
+        # The workspace manifest steps publish one manifest per job, and a batch needs one per attr.
+        run: |
+          echo "::error::kasha-manifest-source: workspace does not support build-strategy: batched-leaves"
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: zebradil/nix-ci/.github/actions/setup-nix@v6.3.0 # x-release-please-version
@@ -287,6 +305,7 @@ jobs:
           runner-mapping: ${{ steps.runners.outputs.mapping }}
           attr-filter: ${{ inputs.attr-filter }}
           group-by-system: ${{ inputs.build-strategy == 'attr-set' }}
+          batch-by-system: ${{ inputs.build-strategy == 'batched-leaves' }}
 
   build:
     name: build (${{ matrix.attr }})
@@ -356,15 +375,19 @@ jobs:
       - id: build
         uses: zebradil/nix-ci/.github/actions/build@v6.3.0 # x-release-please-version
         with:
-          attr: ${{ matrix.attr }}
+          attr: ${{ matrix.attrs && join(matrix.attrs, ' ') || matrix.attr }}
           strategy: ${{ inputs.build-strategy }}
           realize-filter: ${{ inputs.realize-filter }}
+          max-jobs: ${{ inputs.max-jobs }}
           cache-s3-url: ${{ steps.cache.outputs.url }}
           cache-token: ${{ steps.cache.outputs.box == 'true' && secrets.box-token || '' }}
           aws-access-key-id: ${{ secrets.aws-access-key-id }}
           aws-secret-access-key: ${{ secrets.aws-secret-access-key }}
           kasha-manifest: ${{ inputs.kasha-manifest-source != 'workspace' }}
-          kasha-attr: ${{ format(inputs.kasha-attr || '{0}', matrix.attr, matrix.system) }}
+          # A batch fills `{0}` in per attribute itself.
+          kasha-attr: >-
+            ${{ format(inputs.kasha-attr || '{0}', matrix.attrs && '{0}' || matrix.attr,
+                matrix.system) }}
           kasha-release-branch: ${{ steps.release.outputs.tag }}
 
       # The rest is `kasha-manifest-source: workspace`: the same manifests the build action would

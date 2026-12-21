@@ -131,6 +131,16 @@ jobs:
 ```
 <!-- x-release-please-end -->
 
+`uncached-leaves` runs one build job per toplevel. Each job fetches the flake inputs and evaluates
+its host, even when every leaf is already cached, which is the usual case for a pull request that
+touches one host. `build-strategy: batched-leaves` instead runs one job per system. That job
+evaluates all of the system's attributes in one process, plans each one as `uncached-leaves` would,
+and builds the union of their leaves in a single `nix build`, so a leaf two hosts share builds once.
+It still publishes a kasha manifest per attribute, under the same names. Set `max-jobs` with it:
+a single job's parallelism is the whole system's, and a runner image that sets `max-jobs = 1`
+would build the batch one derivation at a time. Per-attribute results go to the job summary
+instead of separate jobs. `attr-filter` and `realize-filter` still match single attributes.
+
 ### Updating flake inputs
 
 <!-- x-release-please-start-version -->
@@ -187,7 +197,7 @@ particular, when you need to do something with the pushed closure that the wrapp
 | --- | --- |
 | `setup-nix` | Install Nix (or reuse one the runner image ships), add substituters, restore the two build caches, and register the signing key so builds sign themselves. |
 | `discover` | Enumerate flake outputs into a build matrix. |
-| `build` | Build one target, push it, publish its kasha manifest, and write a job summary of what was downloaded and built. Exposes `paths-file`. |
+| `build` | Build one target or a batch of them, push it, publish its kasha manifest, and write a job summary of what was downloaded and built. Exposes `paths-file`. |
 | `eval-memory` | Put `eval-memory.sh` on `PATH`: `run <label> -- <command>` records a command's peak resident memory, `report` summarises the peaks against the job's memory limit. |
 | `update-lock-pr` | Update `flake.lock`, diff, push the post-update builds with their kasha manifest, and open or update the PR. Exposes `paths-file`, `gen`, `branch`. |
 
@@ -223,7 +233,8 @@ retention, and its GC deletes it once it passes the 24h grace window, so this is
 The manifest is filed under the repository as the flake id, `<host>/<owner>/<repo>` lowercased
 (`github.com/zebradil/znix`), and the built attribute as the retention group. Override them with `kasha-flake` and `kasha-attr`. Jobs that push disjoint
 closures — one per system, say — need distinct groups, or the newest job's generation evicts the
-others'. `build` takes `attr` per job, so the default already keeps them apart.
+others'. `build` takes `attr` per job, so the default already keeps them apart; with
+`batched-leaves` it files one manifest per attribute of the batch.
 
 Manifests are best-effort, like the push itself: a broken cache slows CI down, it never fails it.
 

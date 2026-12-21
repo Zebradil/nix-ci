@@ -32,6 +32,10 @@
 #
 # Usage:
 #   build-set.sh <flake-attr>     print one .drv path per line (may be empty)
+#   build-set.sh <flake-attr> <drv>
+#                                 the same for an attr the caller already
+#                                 instantiated as <drv>; the caller also copies
+#                                 it to NIX_CI_STORE, so a batch does that once
 #   build-set.sh --self-test      run the pure-helper assert-based self-check
 #
 # Env:
@@ -162,9 +166,8 @@ fi
 
 # --- main --------------------------------------------------------------------
 
-attr="${1:?usage: build-set.sh <flake-attr>|--self-test}"
-
-top_drv="$(nix path-info --derivation ".#${attr}")"
+attr="${1:?usage: build-set.sh <flake-attr> [<drv>]|--self-test}"
+top_drv="${2:-}"
 
 # With a remote store (NIX_CI_STORE, see the build action) the builds and the
 # later path queries happen there, so it needs the recipe closure: .drv files
@@ -172,8 +175,11 @@ top_drv="$(nix path-info --derivation ".#${attr}")"
 # them. Planning below still runs against this runner's own store: a warm remote
 # store would hide a leaf it already holds but no cache does, and that leaf
 # would then never be built or published.
-if [[ -n "${NIX_CI_STORE:-}" ]]; then
-	nix copy --derivation --to "$NIX_CI_STORE" "$top_drv"
+if [[ -z "$top_drv" ]]; then
+	top_drv="$(nix path-info --derivation ".#${attr}")"
+	if [[ -n "${NIX_CI_STORE:-}" ]]; then
+		nix copy --derivation --to "$NIX_CI_STORE" "$top_drv"
+	fi
 fi
 
 # A plain package: build it whole. `nix build` substitutes whatever of its
