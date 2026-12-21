@@ -53,6 +53,13 @@ inputs:
       takes.
     required: false
     default: 'false'
+  check-system:
+    description: >
+      With `batch-by-system`: mark this system's target `"check": true`, adding one with no `attrs`
+      when no attribute survived for it, so the build job of that system can run the flake check
+      too. Fails when the system has no runner in `runner-mapping`. Empty marks nothing.
+    required: false
+    default: ''
 
 outputs:
   matrix:
@@ -80,4 +87,5 @@ runs:
         ATTR_FILTER: ${{ inputs.attr-filter }}
         GROUP_BY_SYSTEM: ${{ inputs.group-by-system }}
         BATCH_BY_SYSTEM: ${{ inputs.batch-by-system }}
+        CHECK_SYSTEM: ${{ inputs.check-system }}
       run: "$GITHUB_ACTION_PATH/discover-targets.sh"

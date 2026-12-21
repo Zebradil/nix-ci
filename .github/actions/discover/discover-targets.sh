@@ -152,6 +152,15 @@ fi
 # After the filter, so it still selects single attributes.
 if [[ "${BATCH_BY_SYSTEM:-false}" == true ]]; then
 	targets=$(echo "$targets" | jq 'group_by(.system) | map({attr: .[0].system, attrs: map(.attr), system: .[0].system, runner: .[0].runner})')
+	if [[ -n "${CHECK_SYSTEM:-}" ]]; then
+		if ! check_runner=$(runner_for "$CHECK_SYSTEM"); then
+			echo "::error::nix-discover: check-system '$CHECK_SYSTEM' is not in the runner mapping"
+			exit 1
+		fi
+		targets=$(echo "$targets" | jq --arg s "$CHECK_SYSTEM" --arg r "$check_runner" '
+			if any(.[]; .system == $s) then map(if .system == $s then . + {check: true} else . end)
+			else . + [{attr: $s, attrs: [], system: $s, runner: $r, check: true}] end')
+	fi
 fi
 
 echo "Found targets:"
@@ -164,7 +173,7 @@ if [[ "$n" -eq 0 ]]; then
 	echo "nix-discover: no build targets (empty matrix)."
 else
 	echo "nix-discover: ${n} build target(s):"
-	echo "$targets" | jq -r '.[] | "  - \(.attr)\n      system: \(.system), runner: \(.runner)" + (if .attrs then "\n      attrs: \(.attrs | join(" "))" else "" end)'
+	echo "$targets" | jq -r '.[] | "  - \(.attr)\n      system: \(.system), runner: \(.runner)" + (if .attrs then "\n      attrs: \(.attrs | join(" "))" else "" end) + (if .check then "\n      runs the flake check" else "" end)'
 fi
 
 # Write outputs.

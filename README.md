@@ -141,6 +141,12 @@ a single job's parallelism is the whole system's, and a runner image that sets `
 would build the batch one derivation at a time. Per-attribute results go to the job summary
 instead of separate jobs. `attr-filter` and `realize-filter` still match single attributes.
 
+`check-system: x86_64-linux` moves the check job into that system's batched build job, after the
+batch. That saves a runner and its input fetch, and the batch has already instantiated the checks it
+builds, so only the ones `attr-filter` leaves out are instantiated again. The build job then takes
+as long as the flake check on top: the two evaluations run one after the other, because side by
+side they would need about twice the memory.
+
 ### Updating flake inputs
 
 <!-- x-release-please-start-version -->

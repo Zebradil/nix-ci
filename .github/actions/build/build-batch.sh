@@ -79,11 +79,15 @@ failed=false
 # --- evaluate ------------------------------------------------------------------
 
 ref=$(nix flake metadata --json . | jq -r .url)
+# The batch evaluation is a job's largest; the eval-memory action, when the
+# job set it up, reports its peak.
+measure=()
+if command -v eval-memory.sh >/dev/null; then measure=(eval-memory.sh run "Batch evaluation" --); fi
 drvs=()
 # --expr with the file's text, not --file: only --expr evaluates pure, as
 # `.#attr` does. A dirty checkout has no locked URL, which a pure evaluation
 # refuses; the fallback below then evaluates each attr.
-if json=$(nix eval --json --expr "$(cat "$here/drv-paths.nix")" drvPaths --argstr ref "$ref" \
+if json=$(${measure[@]+"${measure[@]}"} nix eval --json --expr "$(cat "$here/drv-paths.nix")" drvPaths --argstr ref "$ref" \
 	--argstr attrs "$(printf '%s\n' "${attrs[@]}" | jq -R . | jq -sc .)"); then
 	while IFS= read -r d; do drvs+=("$d"); done < <(jq -r '.[]' <<<"$json")
 else
