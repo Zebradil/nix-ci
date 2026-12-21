@@ -149,6 +149,11 @@ if [[ -n "${ATTR_FILTER:-}" ]]; then
 	targets=$(echo "$targets" | jq --arg f "$ATTR_FILTER" '[.[] | select(.attr | test($f))]')
 fi
 
+# After the filter, so it still selects single attributes.
+if [[ "${BATCH_BY_SYSTEM:-false}" == true ]]; then
+	targets=$(echo "$targets" | jq 'group_by(.system) | map({attr: .[0].system, attrs: map(.attr), system: .[0].system, runner: .[0].runner})')
+fi
+
 echo "Found targets:"
 echo "$targets"
 
@@ -159,7 +164,7 @@ if [[ "$n" -eq 0 ]]; then
 	echo "nix-discover: no build targets (empty matrix)."
 else
 	echo "nix-discover: ${n} build target(s):"
-	echo "$targets" | jq -r '.[] | "  - \(.attr)\n      system: \(.system), runner: \(.runner)"'
+	echo "$targets" | jq -r '.[] | "  - \(.attr)\n      system: \(.system), runner: \(.runner)" + (if .attrs then "\n      attrs: \(.attrs | join(" "))" else "" end)'
 fi
 
 # Write outputs.
