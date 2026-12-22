@@ -11,7 +11,9 @@ name: Nix CI
 #                  check
 #
 # `build` waits for `discover` only. It uses nothing `check` produces, and a flake check can take
-# minutes; `result` still fails the run when `check` does.
+# minutes; `result` still fails the run when `check` does. With `batched-leaves` and
+# `check-system`, the check runs in that system's build job instead, after the batch: one runner
+# and one input fetch fewer, and the batch's evaluation already instantiated the checks it builds.
 #
 # Every run that has the cache secrets publishes: pushes to the default branch and pull requests
 # from the repository itself alike, so a pull request's build is a cache hit on the branch it
@@ -102,6 +104,18 @@ on:
           Parallel builds per build job, passed to `nix build --max-jobs`. Empty keeps the
           runner's own setting, which on a runner image that sets 1 builds a whole batch one
           derivation at a time.
+        type: string
+        required: false
+        default: ''
+      check-system:
+        description: >
+          `batched-leaves` only: run the check job's steps in this system's build job, after the
+          batch, and skip the check job. Saves a runner, its input fetch and the second
+          instantiation of every check the batch builds; costs the build job the flake check's
+          duration, which a separate job spends in parallel. Two evaluations of a large flake
+          rarely fit one runner's memory side by side, so they run one after the other. A system
+          left without targets still gets a build job, for the check alone. Empty keeps the check
+          job.
         type: string
         required: false
         default: ''
@@ -216,6 +230,7 @@ permissions:
 
 jobs:
   check:
+    if: ${{ !(inputs.build-strategy == 'batched-leaves' && inputs.check-system != '') }}
     runs-on: >-
       ${{ inputs.self-hosted-check-runner != ''
           && (!github.event.pull_request
@@ -306,6 +321,7 @@ jobs:
           attr-filter: ${{ inputs.attr-filter }}
           group-by-system: ${{ inputs.build-strategy == 'attr-set' }}
           batch-by-system: ${{ inputs.build-strategy == 'batched-leaves' }}
+          check-system: ${{ inputs.build-strategy == 'batched-leaves' && inputs.check-system || '' }}
 
   build:
     name: build (${{ matrix.attr }})
@@ -372,7 +388,13 @@ jobs:
           extra-trusted-public-keys: ${{ inputs.cache-public-key }}
           signing-key: ${{ steps.cache.outputs.url != '' && secrets.cache-signing-key || '' }}
 
+      # Before the build, so the batch's evaluation is measured too.
+      - if: ${{ matrix.check }}
+        uses: zebradil/nix-ci/.github/actions/eval-memory@v6.4.0 # x-release-please-version
+
       - id: build
+        # A target added only to run the flake check has no attributes to build.
+        if: ${{ !matrix.attrs || join(matrix.attrs, '') != '' }}
         uses: zebradil/nix-ci/.github/actions/build@v6.4.0 # x-release-please-version
         with:
           attr: ${{ matrix.attrs && join(matrix.attrs, ' ') || matrix.attr }}
@@ -389,6 +411,42 @@ jobs:
             ${{ format(inputs.kasha-attr || '{0}', matrix.attrs && '{0}' || matrix.attr,
                 matrix.system) }}
           kasha-release-branch: ${{ steps.release.outputs.tag }}
+
+      # The check job's steps, for `check-system`. !cancelled(): a failed build must not hide an
+      # evaluation error the check would report.
+      - name: Instantiate checks outside the batch
+        if: ${{ !cancelled() && matrix.check && inputs.instantiate-checks }}
+        env:
+          ATTRS: ${{ toJson(matrix.attrs) }}
+        # The batch instantiated the checks it builds; this covers those attr-filter kept out.
+        run: |
+          system=$(nix eval --raw --impure --expr builtins.currentSystem)
+          missing=$(nix eval --json ".#checks.${system}" --apply builtins.attrNames \
+            | jq -c --argjson have "$ATTRS" --arg p "checks.${system}." \
+                'map(select(($p + .) as $a | $have | index($a) | not))')
+          if [[ "$missing" == "[]" ]]; then
+            echo "The batch instantiated every check."
+            exit 0
+          fi
+          eval-memory.sh run "Instantiate checks" -- nix eval --json ".#checks.${system}" \
+            --apply "cs: map (n: cs.\${n}.drvPath) (builtins.fromJSON ''${missing}'')" >/dev/null
+
+      - name: Check flake
+        if: ${{ !cancelled() && matrix.check && inputs.check-flake }}
+        env:
+          ARGS: ${{ inputs.check-flake-args }}
+        run: |
+          # shellcheck disable=SC2086 # ARGS is a word list
+          eval-memory.sh run "Check flake" -- nix flake check $ARGS
+
+      - name: Verify formatting
+        if: ${{ !cancelled() && matrix.check && inputs.check-formatting }}
+        run: nix fmt -- --check
+
+      - name: Report evaluation memory
+        if: ${{ !cancelled() && matrix.check }}
+        continue-on-error: true
+        run: eval-memory.sh report
 
       # The rest is `kasha-manifest-source: workspace`: the same manifests the build action would
       # publish, from the caller's own emit-manifest action.
