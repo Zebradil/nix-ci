@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.5.0](https://github.com/Zebradil/nix-ci/compare/v6.4.0...v6.5.0) (2026-12-22)
+
+
+### Features
+
+* check-system runs the flake check inside a batched build job ([#79](https://github.com/Zebradil/nix-ci/issues/79)) ([919b153](https://github.com/Zebradil/nix-ci/commit/919b15329bdea4e66a1fcf956b6bc2d6621cf59f))
+
 ## [6.4.0](https://github.com/Zebradil/nix-ci/compare/v6.3.0...v6.4.0) (2026-12-21)
 
 
