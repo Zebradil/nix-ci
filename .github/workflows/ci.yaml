@@ -239,12 +239,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: zebradil/nix-ci/.github/actions/setup-nix@v6.3.0 # x-release-please-version
+      - uses: zebradil/nix-ci/.github/actions/setup-nix@v6.4.0 # x-release-please-version
         with:
           extra-substituters: ${{ inputs.cache-url }}
           extra-trusted-public-keys: ${{ inputs.cache-public-key }}
 
-      - uses: zebradil/nix-ci/.github/actions/eval-memory@v6.3.0 # x-release-please-version
+      - uses: zebradil/nix-ci/.github/actions/eval-memory@v6.4.0 # x-release-please-version
 
       - name: Instantiate checks
         if: ${{ inputs.instantiate-checks }}
@@ -291,7 +291,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: zebradil/nix-ci/.github/actions/setup-nix@v6.3.0 # x-release-please-version
+      - uses: zebradil/nix-ci/.github/actions/setup-nix@v6.4.0 # x-release-please-version
 
       - name: Resolve runner mapping
         id: runners
@@ -314,7 +314,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - id: discover
-        uses: zebradil/nix-ci/.github/actions/discover@v6.3.0 # x-release-please-version
+        uses: zebradil/nix-ci/.github/actions/discover@v6.4.0 # x-release-please-version
         with:
           discovery-types: ${{ inputs.discovery-types }}
           runner-mapping: ${{ steps.runners.outputs.mapping }}
@@ -382,7 +382,7 @@ jobs:
             echo "tag=v$(jq -r '."."' .release-please-manifest.json)" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: zebradil/nix-ci/.github/actions/setup-nix@v6.3.0 # x-release-please-version
+      - uses: zebradil/nix-ci/.github/actions/setup-nix@v6.4.0 # x-release-please-version
         with:
           extra-substituters: ${{ steps.cache.outputs.substituters }}
           extra-trusted-public-keys: ${{ inputs.cache-public-key }}
@@ -390,12 +390,12 @@ jobs:
 
       # Before the build, so the batch's evaluation is measured too.
       - if: ${{ matrix.check }}
-        uses: zebradil/nix-ci/.github/actions/eval-memory@v6.3.0 # x-release-please-version
+        uses: zebradil/nix-ci/.github/actions/eval-memory@v6.4.0 # x-release-please-version
 
       - id: build
         # A target added only to run the flake check has no attributes to build.
         if: ${{ !matrix.attrs || join(matrix.attrs, '') != '' }}
-        uses: zebradil/nix-ci/.github/actions/build@v6.3.0 # x-release-please-version
+        uses: zebradil/nix-ci/.github/actions/build@v6.4.0 # x-release-please-version
         with:
           attr: ${{ matrix.attrs && join(matrix.attrs, ' ') || matrix.attr }}
           strategy: ${{ inputs.build-strategy }}

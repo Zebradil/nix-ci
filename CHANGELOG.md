@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.4.0](https://github.com/Zebradil/nix-ci/compare/v6.3.0...v6.4.0) (2026-12-21)
+
+
+### Features
+
+* batched-leaves build strategy, one build job per system ([#77](https://github.com/Zebradil/nix-ci/issues/77)) ([d898055](https://github.com/Zebradil/nix-ci/commit/d8980552a7b100f7fd16cb68740b4fa788bdce50))
+
 ## [6.3.0](https://github.com/Zebradil/nix-ci/compare/v6.2.0...v6.3.0) (2026-12-14)
 
 
