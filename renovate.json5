@@ -19,12 +19,11 @@
   // scope, so the loop below renders an empty list. prFooter has the right scope but replaces
   // Renovate's own attribution line.
   prHeader: '<!-- pr-autopilot:upgrades [{{#each upgrades}}{"depName":"{{{depName}}}","updateType":"{{{updateType}}}","currentValue":"{{{currentValue}}}","newValue":"{{{newValue}}}","manager":"{{{manager}}}"}{{#unless @last}},{{/unless}}{{/each}}] -->',
-  // The build action fetches kasha as a flake for its batch manifests, next to the emit-manifest
-  // action it calls by `uses:`. The grouping rule below keeps both refs in one PR.
+  // emit-manifest.sh fetches kasha as a flake.
   customManagers: [
     {
       customType: 'regex',
-      managerFilePatterns: ['/^\\.github/actions/.+\\.ya?ml$/'],
+      managerFilePatterns: ['/^\\.github/actions/.+\\.sh$/'],
       matchStrings: [
         'github:zebradil/kasha/(?<currentDigest>[0-9a-f]{40}) # (?<currentValue>v\\S+)',
       ],
@@ -50,12 +49,6 @@
       matchManagers: ["github-actions"],
       groupName: "github actions",
       groupSlug: "github-actions",
-    },
-    // After the github-actions group, so kasha's two refs move together.
-    {
-      matchDepNames: ["zebradil/kasha"],
-      groupName: "kasha",
-      groupSlug: "kasha",
     },
   ],
 }

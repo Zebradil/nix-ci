@@ -19,7 +19,7 @@ fails=0
 setup() {
 	T=$(mktemp -d)
 	mkdir -p "$T/bin" "$T/plan" "$T/valid"
-	cp "$here/build-batch.sh" "$here/emit-manifests.sh" "$here/drv-paths.nix" "$T/"
+	cp "$here/build-batch.sh" "$here/emit-manifests.sh" "$here/emit-manifest.sh" "$here/drv-paths.nix" "$T/"
 	: >"$T/log"
 	: >"$T/broken"
 	cat >"$T/build-set.sh" <<EOF
@@ -41,6 +41,7 @@ case "\$1 \$2" in
       if grep -qxF "\$d" "$T/broken"; then rc=1; else n=\${d#/nix/store/}; : >"$T/valid/\${n%.drv}"; fi
     done
     exit \$rc ;;
+  "build --no-link") echo "$T" ;;
 esac
 exit 0
 EOF
@@ -54,6 +55,8 @@ EOF
 	cat >"$T/bin/kasha" <<EOF
 #!$BASH
 echo "kasha \$*" >>"$T/log"
+echo '{"closure":[]}'
+[[ ! -f "$T/box-down" ]]
 EOF
 	chmod +x "$T/build-set.sh" "$T/bin/"*
 }
@@ -67,7 +70,7 @@ run() { # <attrs> <filter> <cache-url> <event>
 
 emit() { # <event> [<release-branch>]
 	rc=0
-	KASHA_BIN=$T/bin/kasha BATCH_DIR=$T/batch KASHA_ATTR='{0}' KASHA_FLAKE='' RELEASE_BRANCH=${2:-} \
+	BATCH_DIR=$T/batch KASHA_ATTR='{0}' KASHA_FLAKE='' RELEASE_BRANCH=${2:-} \
 		S3_URL=https://box GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=Owner/Repo \
 		GITHUB_EVENT_NAME=$1 GITHUB_REF_NAME=main GITHUB_SHA=0123456789abcdef GITHUB_WORKSPACE=$T \
 		PATH="$T/bin:$PATH" "$BASH" "$T/emit-manifests.sh" >"$T/stdout" 2>&1 || rc=$?
@@ -129,6 +132,21 @@ check "emits for realized attrs only, under each branch" \
 	'((rc == 0)) && [[ $(grep -c "^kasha emit" "$T/log") == 2 ]] && ! grep -q -- "--attr a-build" "$T/log"'
 check "files manifests where the emit-manifest action would" \
 	'grep -q -- "--flake github.com/owner/repo --gen main-0123456-b-build --branch main --attr b-build" "$T/log" && grep -q -- "--gen v1.2.3-0123456-b-build --branch v1.2.3" "$T/log"'
+check "keeps the manifest out of the log" '! grep -q closure "$T/stdout"'
+touch "$T/box-down"
+emit push v1.2.3
+check "a failed emit fails the step after trying the rest" \
+	'((rc == 1)) && [[ $(grep -c "^kasha emit" "$T/log") == 4 ]] && [[ $(grep -c "was not published" "$T/stdout") == 2 ]]'
+
+# emit-manifest.sh as update-lock-pr calls it, with its own generation id.
+rm "$T/box-down"
+rc=0
+GEN=automation-abc BRANCH=automation S3_URL=https://box GITHUB_SERVER_URL=https://github.com \
+	GITHUB_REPOSITORY=Owner/Repo GITHUB_EVENT_NAME=push GITHUB_REF_NAME=main GITHUB_SHA=0123456789abcdef \
+	GITHUB_WORKSPACE=$T PATH="$T/bin:$PATH" \
+	"$BASH" "$T/emit-manifest.sh" update "$T/batch/2.paths" >"$T/stdout" 2>&1 || rc=$?
+check "an explicit branch and generation id win" \
+	'((rc == 0)) && grep -q -- "--gen automation-abc --branch automation --attr update" "$T/log"'
 
 # A pull request never realizes; a bad filter fails before anything runs.
 setup

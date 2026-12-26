@@ -52,8 +52,7 @@ description: >
 
   This action installs nothing. Call `setup-nix` at job level first — a composite action cannot
   invoke a sibling action in the same repository, because a relative `uses:` resolves against the
-  consumer's workspace rather than this repo (actions/runner#1348). Actions from other repositories,
-  such as kasha's emit-manifest, nest fine.
+  consumer's workspace rather than this repo (actions/runner#1348).
 
 inputs:
   attr:
@@ -125,8 +124,8 @@ inputs:
     default: 'true'
   kasha-flake:
     description: >
-      Flake id the manifest is filed under (`roots/<flake>/<gen>.json`). Empty leaves it to the
-      emit-manifest action: `<host>/<owner>/<repo>` of the calling repository, lowercased.
+      Flake id the manifest is filed under (`roots/<flake>/<gen>.json`). Empty means
+      `<host>/<owner>/<repo>` of the calling repository, lowercased.
     required: false
     default: ''
   kasha-attr:
@@ -271,14 +270,6 @@ runs:
       continue-on-error: true
       shell: bash
       env:
-        # The kasha release whose `kasha emit` the per-attr manifest steps below run, through its
-        # emit-manifest action; bump both together.
-        KASHA_SRC: github:zebradil/kasha/9ef04f3fdb87345607a1b0d2df2dd0cf67598d8e # v1.1.0
-        # As the emit-manifest action does: kasha-bin comes from kasha's own cache, whatever the
-        # caller trusts.
-        NIX_CONFIG: |
-          extra-substituters = https://znix.zebradil.dev
-          extra-trusted-public-keys = kasha-ci-1:KNW/sz+Zz800U/IFZ38vH5rvlHtM3Fb0Q/wmDJquG+U=
         BATCH_DIR: ${{ steps.batch.outputs.dir }}
         KASHA_ATTR: ${{ inputs.kasha-attr }}
         KASHA_FLAKE: ${{ inputs.kasha-flake }}
@@ -287,10 +278,7 @@ runs:
         KASHA_TOKEN: ${{ inputs.cache-token }}
         AWS_ACCESS_KEY_ID: ${{ inputs.aws-access-key-id }}
         AWS_SECRET_ACCESS_KEY: ${{ inputs.aws-secret-access-key }}
-      run: |
-        set -euo pipefail
-        out=$(nix build --no-link --print-out-paths "${KASHA_SRC}#kasha-bin^out")
-        KASHA_BIN="$out/bin/kasha" "$GITHUB_ACTION_PATH/emit-manifests.sh"
+      run: '"$GITHUB_ACTION_PATH/emit-manifests.sh"'
 
     - name: Build attribute set
       if: ${{ inputs.strategy == 'attr-set' }}
@@ -401,29 +389,17 @@ runs:
       # manifest too. Best-effort like the push: a broken cache must slow CI down, never fail it.
       if: ${{ always() && steps.pushed.outputs.any == 'true' }}
       continue-on-error: true
-      uses: zebradil/kasha/.github/actions/emit-manifest@9ef04f3fdb87345607a1b0d2df2dd0cf67598d8e # v1.1.0
-      with:
-        flake: ${{ inputs.kasha-flake }}
-        paths-file: ${{ steps.paths.outputs.file || steps.attr-set-paths.outputs.file }}
-        attr: ${{ inputs.kasha-attr || inputs.attr }}
-        s3-url: ${{ inputs.cache-s3-url }}
-        aws-access-key-id: ${{ inputs.aws-access-key-id }}
-        aws-secret-access-key: ${{ inputs.aws-secret-access-key }}
-        kasha-token: ${{ inputs.cache-token }}
-
-    - name: Publish kasha manifest for the release branch
-      if: ${{ always() && steps.pushed.outputs.any == 'true' && inputs.kasha-release-branch != '' }}
-      continue-on-error: true
-      uses: zebradil/kasha/.github/actions/emit-manifest@9ef04f3fdb87345607a1b0d2df2dd0cf67598d8e # v1.1.0
-      with:
-        flake: ${{ inputs.kasha-flake }}
-        paths-file: ${{ steps.paths.outputs.file || steps.attr-set-paths.outputs.file }}
-        attr: ${{ inputs.kasha-attr || inputs.attr }}
-        branch: ${{ inputs.kasha-release-branch }}
-        s3-url: ${{ inputs.cache-s3-url }}
-        aws-access-key-id: ${{ inputs.aws-access-key-id }}
-        aws-secret-access-key: ${{ inputs.aws-secret-access-key }}
-        kasha-token: ${{ inputs.cache-token }}
+      shell: bash
+      env:
+        ATTR: ${{ inputs.kasha-attr || inputs.attr }}
+        PATHS_FILE: ${{ steps.paths.outputs.file || steps.attr-set-paths.outputs.file }}
+        KASHA_FLAKE: ${{ inputs.kasha-flake }}
+        RELEASE_BRANCH: ${{ inputs.kasha-release-branch }}
+        S3_URL: ${{ inputs.cache-s3-url }}
+        KASHA_TOKEN: ${{ inputs.cache-token }}
+        AWS_ACCESS_KEY_ID: ${{ inputs.aws-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.aws-secret-access-key }}
+      run: '"$GITHUB_ACTION_PATH/emit-manifest.sh" "$ATTR" "$PATHS_FILE"'
 
     - name: Summarize downloads and builds
       # always(): a failed build's summary shows how far it got. Diagnostics only, so it never

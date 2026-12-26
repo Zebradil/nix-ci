@@ -189,7 +189,7 @@ on:
         default: ''
       kasha-manifest-source:
         description: >
-          `release` publishes manifests with the emit-manifest action this release of nix-ci pins.
+          `release` publishes manifests with the kasha release this release of nix-ci pins.
           `workspace` uses `./.github/actions/emit-manifest` from the caller's checkout instead:
           kasha's own CI, testing the action from the commit under test.
         type: string
