@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.5.1](https://github.com/Zebradil/nix-ci/compare/v6.5.0...v6.5.1) (2026-12-26)
+
+
+### Fixes
+
+* publish every kasha manifest through one script ([#81](https://github.com/Zebradil/nix-ci/issues/81)) ([c79596e](https://github.com/Zebradil/nix-ci/commit/c79596e995e0e66972fd7fcd581765508e36544a))
+
 ## [6.5.0](https://github.com/Zebradil/nix-ci/compare/v6.4.0...v6.5.0) (2026-12-22)
 
 
